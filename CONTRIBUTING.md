@@ -7,7 +7,7 @@ Small fixes can go straight to a pull request.
 
 ## Set up
 
-You need the current stable Go toolchain (1.27 or later), Python 3.9 or later
+You need the current stable Go toolchain (1.27.4 or later), Python 3.9 or later
 for the packaging and smoke-test scripts, `make`, and `git`. No cloud account or
 credentials are needed.
 
