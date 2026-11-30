@@ -77,12 +77,16 @@ func (e *Engine) ownDeviceHistory(name string, a config.ActionConfig, reg device
 			if r.Action != name || (r.Identity != id && !(legacy && r.Identity == "")) {
 				return
 			}
-			if provesOwnership(r.Status) {
-				add(r.IP)
-				if r.Identity == "" && legacy {
-					for _, ip := range r.RemovedIPs {
-						add(ip)
-					}
+			// Only a verified record proves anything: an intent may never have
+			// been sent. A write that landed unverified is recovered from the
+			// registry read and the saved pending slot instead.
+			if !provesOwnership(r.Status) {
+				return
+			}
+			add(r.IP)
+			if r.Identity == "" && legacy {
+				for _, ip := range r.RemovedIPs {
+					add(ip)
 				}
 			}
 			if strings.EqualFold(r.Tag, ownTag) && r.AfterValue != "" {

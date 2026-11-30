@@ -186,10 +186,18 @@ func TestPassAdmitsTargetsInProfileOrder(t *testing.T) {
 		var h heldCalls
 		f.gate = h.gate
 		e.State.IP = "208.67.222.222"
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 		done := make(chan error, 1)
-		go func() {
-			done <- e.runDevices(context.Background(), "allow", e.Config.Actions["allow"], e.State.IP, false)
-		}()
+		go func() { done <- e.runDevices(ctx, "allow", e.Config.Actions["allow"], e.State.IP, false) }()
+		// stop ends the pass before failing, so a wrong order is reported as
+		// such rather than as a bubble deadlock.
+		stop := func(format string, args ...any) {
+			t.Helper()
+			cancel()
+			<-done
+			t.Fatalf(format, args...)
+		}
 		// Reads, preflight, and the record publish run one call at a time.
 		calls := h.held()
 		for len(calls) == 1 {
@@ -197,28 +205,28 @@ func TestPassAdmitsTargetsInProfileOrder(t *testing.T) {
 			calls = h.held()
 		}
 		if len(calls) == 0 {
-			t.Fatal("no two targets were ever in flight")
+			stop("no two targets were ever in flight")
 		}
 		first := []string{"docdb:cluster-one", "nsg:one", "nsg:two", "pg:database"}
 		if got := heldResources(calls); !slices.Equal(got, first) {
-			t.Fatalf("first targets in flight %v, want %v", got, first)
+			stop("first targets in flight %v, want %v", got, first)
 		}
 		for {
 			i := slices.IndexFunc(calls, func(c *heldCall) bool { return c.resource == "nsg:one" })
 			if i < 0 {
-				t.Fatalf("NSG one has no call in flight: %v", heldResources(calls))
+				stop("NSG one has no call in flight: %v", heldResources(calls))
 			}
 			if calls[i].name == "managed-one-b" {
 				break
 			}
 			if calls[i].name != "managed-ip" {
-				t.Fatalf("NSG one is serving %s before managed-one-b", calls[i].name)
+				stop("NSG one is serving %s before managed-one-b", calls[i].name)
 			}
 			h.release(calls[i])
 			calls = h.held()
 		}
 		if got := heldResources(calls); !slices.Equal(got, first) {
-			t.Fatalf("after NSG one's first rule, in flight %v, want %v", got, first)
+			stop("after NSG one's first rule, in flight %v, want %v", got, first)
 		}
 		for calls = h.held(); len(calls) > 0; calls = h.held() {
 			for _, c := range calls {
@@ -526,4 +534,41 @@ func TestStuckDocumentDBWaitHasItsOwnDeadline(t *testing.T) {
 		}
 		assertDeviceIPs(t, e, f, "9.9.9.9", "208.67.222.222")
 	})
+}
+
+// A registry tag intent whose state save failed was never sent. Its address
+// must not count as this identity's after a restart: here it is also a source
+// someone allowed by hand, which the next run must keep.
+func TestUnsentTagIntentProvesNoOwnership(t *testing.T) {
+	e, f := deviceFixture(t)
+	driveDevice(t, e, "8.8.4.4")
+	for _, n := range f.nsgs {
+		n.Rules[0].Sources = append(n.Rules[0].Sources, "1.1.1.1")
+	}
+	a := e.Config.Actions["allow"]
+	ownTag, failSave := deviceTag(a, e.Config.Identity, false), false
+	e.History = func(r store.HistoryRecord) error {
+		failSave = failSave || r.Status == statusMetadataIntent && strings.EqualFold(r.Tag, ownTag)
+		return store.AppendHistory(store.HistoryPath(e.StatePath), r)
+	}
+	e.Save = func(s *store.State) error {
+		if failSave {
+			return errors.New("disk full")
+		}
+		return store.Save(e.StatePath, s)
+	}
+	e.State.IP = "1.1.1.1"
+	if err := e.runDevices(context.Background(), "allow", a, "1.1.1.1", false); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatal(err)
+	}
+	state, err := store.Load(e.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.IP = "8.8.4.4"
+	restarted := &Engine{Config: e.Config, State: state, StatePath: e.StatePath, Apply: true, Runner: f}
+	if err = restarted.runDevices(context.Background(), "allow", a, "8.8.4.4", false); err != nil {
+		t.Fatal(err)
+	}
+	assertDeviceIPs(t, e, f, "9.9.9.9", "8.8.4.4", "1.1.1.1")
 }
