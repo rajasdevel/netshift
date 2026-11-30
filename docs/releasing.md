@@ -43,7 +43,7 @@ requires it, build from source instead.
 
 ## Build release archives
 
-Use the current stable Go toolchain (1.27 or later) and Python 3.9 or later:
+Use the current stable Go toolchain (1.27.4 or later) and Python 3.9 or later:
 
 ```sh
 make check

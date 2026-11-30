@@ -6,6 +6,11 @@ change behavior.
 
 ## Unreleased
 
+### Build
+
+- Built with Go 1.27.4, which `go.mod` now requires; a release cannot be
+  built with an older toolchain.
+
 ## 0.7.1 — 2026-11-07
 
 DocumentDB rule writes wait for Azure's rule list to catch up. Built with

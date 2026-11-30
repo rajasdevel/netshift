@@ -14,7 +14,7 @@ actions you choose.
 [![CodeQL](https://github.com/rajasdevel/netshift/actions/workflows/codeql.yml/badge.svg)](https://github.com/rajasdevel/netshift/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/rajasdevel/netshift/badge)](https://scorecard.dev/viewer/?uri=github.com/rajasdevel/netshift)
 [![Go Report Card](https://goreportcard.com/badge/github.com/rajasdevel/netshift)](https://goreportcard.com/report/github.com/rajasdevel/netshift)
-[![Go](https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Go](https://img.shields.io/badge/Go-1.27.4%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 </div>
@@ -75,7 +75,7 @@ blocks a binary downloaded with a browser, run
 `xattr -d com.apple.quarantine netshift`; on Windows, run
 `Unblock-File netshift.exe` in PowerShell.
 
-**With Go** (1.27 or later):
+**With Go** (1.27.4 or later):
 
 ```sh
 go install github.com/rajasdevel/netshift@latest
