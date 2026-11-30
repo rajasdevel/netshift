@@ -30,7 +30,8 @@ func serial(fn runnerFunc) runnerFunc {
 
 // passFixture is allowlistFixture with two more rules on NSG one, listed right
 // after its first, so the profile order is one, one-b, one-c, two, database,
-// cluster, files, secrets. sam@laptop is enrolled at 8.8.4.4.
+// cluster, files, secrets. one-b spells the NSG and its resource group in
+// other cases, as Azure allows. sam@laptop is enrolled at 8.8.4.4.
 func passFixture(t *testing.T) (*Engine, *deviceCloud) {
 	t.Helper()
 	e, f := allowlistFixture(t)
@@ -44,6 +45,9 @@ func passFixture(t *testing.T) (*Engine, *deviceCloud) {
 		r.Name, r.ID, r.Priority = target.Rule, expectedResourceID(target), r.Priority+1+i
 		r.Sources = slices.Clone(r.Sources)
 		n.Rules = append(n.Rules, r)
+		if id == "one-b" {
+			target.NSG, target.ResourceGroup = strings.ToUpper(target.NSG), "Test-Group"
+		}
 		target.Template, target.RuleShape = captureTemplate(r), ruleShape(r)
 		extra = append(extra, target)
 	}
@@ -343,44 +347,162 @@ func TestLostResponseKeepsItsIntentBesideASiblingReceipt(t *testing.T) {
 	})
 }
 
-// A failed intent save admits no further target. Items already in flight
-// finish; targets not yet started send no write.
-func TestFailedSaveStopsAdmission(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		e, f := passFixture(t)
-		f.gate = sleepEachCall
-		two := expectedResourceID(targetByID(e.Config.Actions["allow"], "two")) + "#"
-		failed := false
-		e.Save = func(s *store.State) error {
-			if !failed && e.pendingWrite("allow", two) != nil {
-				failed = true
-				return errors.New("disk full")
-			}
-			return store.Save(e.StatePath, s)
-		}
-		before := maps.Clone(f.writes)
-		e.State.IP = "208.67.222.222"
-		err := e.runDevices(context.Background(), "allow", e.Config.Actions["allow"], e.State.IP, false)
-		if err == nil || !strings.Contains(err.Error(), "two: disk full") || !strings.Contains(err.Error(), "not started") {
+// assertHistoryBacksState fails unless every intent pending in the state
+// file beside statePath has its history record, and every record that closes
+// an operation follows that operation's intent.
+func assertHistoryBacksState(t *testing.T, statePath string) {
+	t.Helper()
+	intents := map[string]bool{}
+	for r, err := range store.ScanHistory(store.HistoryPath(statePath)) {
+		if err != nil {
 			t.Fatal(err)
 		}
-		changed := func(part string) bool {
-			for key, n := range f.writes {
-				if n != before[key] && strings.Contains(key, part) {
-					return true
+		switch r.Status {
+		case statusIntent, statusDeviceIntent, statusDeviceCreateIntent, statusDeviceDeleteIntent, statusMetadataIntent:
+			intents[r.OperationID] = true
+		case statusVerified, statusReconciled, statusSuperseded, statusDeviceVerified, statusDeviceReconciled, statusDeviceSuperseded:
+			if r.OperationID != "" && !intents[r.OperationID] {
+				t.Errorf("%s %s closes operation %s, which has no intent record", r.Target, r.Status, r.OperationID)
+			}
+		}
+	}
+	state, err := store.Load(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range state.Actions {
+		for key, slot := range a.SharedHistory {
+			if slot.Pending != nil && !intents[slot.Pending.OperationID] {
+				t.Errorf("saved intent %s for %s has no history record", slot.Pending.OperationID, key)
+			}
+		}
+		for id, target := range a.Targets {
+			if target.PendingChange != nil && !intents[target.PendingChange.OperationID] {
+				t.Errorf("saved intent %s for target %s has no history record", target.PendingChange.OperationID, id)
+			}
+		}
+	}
+}
+
+// A failed local write admits no further target. Items already in flight
+// finish; targets not yet started send no write. A save that a sibling makes
+// afterwards never holds an intent without its history record, so a restart
+// from disk never closes an operation that history does not show.
+func TestFailedLocalWriteStopsAdmission(t *testing.T) {
+	for _, c := range []struct {
+		name, failed string
+		drained      []string
+		fail         func(e *Engine) // makes one local write at the failed target fail once
+	}{
+		{"state save at an NSG intent", "two", []string{"nsg:update:one:managed-ip", ":database:", "docdb:put:"}, func(e *Engine) {
+			slot, failed := expectedResourceID(targetByID(e.Config.Actions["allow"], "two"))+"#", false
+			e.Save = func(s *store.State) error {
+				if !failed && e.pendingWrite("allow", slot) != nil {
+					failed = true
+					return errors.New("disk full")
 				}
+				return store.Save(e.StatePath, s)
 			}
-			return false
+		}},
+		{"history append at a database intent", "database", []string{"nsg:update:one:managed-ip", "nsg:update:two:managed-ip", "docdb:put:"}, func(e *Engine) {
+			failed := false
+			e.History = func(r store.HistoryRecord) error {
+				if !failed && r.Status == statusIntent && strings.Contains(r.ResourceID, "/flexibleServers/") {
+					failed = true
+					return errors.New("disk full")
+				}
+				return store.AppendHistory(store.HistoryPath(e.StatePath), r)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e, f := passFixture(t)
+				a := e.Config.Actions["allow"]
+				f.gate = sleepEachCall
+				c.fail(e)
+				before := maps.Clone(f.writes)
+				e.State.IP = "208.67.222.222"
+				err := e.runDevices(context.Background(), "allow", a, e.State.IP, false)
+				if err == nil || !strings.Contains(err.Error(), c.failed+": ") || !strings.Contains(err.Error(), "disk full") || !strings.Contains(err.Error(), "not started") {
+					t.Fatal(err)
+				}
+				changed := func(part string) bool {
+					for key, n := range f.writes {
+						if n != before[key] && strings.Contains(key, part) {
+							return true
+						}
+					}
+					return false
+				}
+				for _, part := range c.drained {
+					if !changed(part) {
+						t.Errorf("in-flight write %s did not finish", part)
+					}
+				}
+				for _, part := range []string{"managed-one-b", "managed-one-c", "filesaccount", "secrets-vault", ":" + c.failed + ":"} {
+					if changed(part) {
+						t.Errorf("wrote %s after the failed write", part)
+					}
+				}
+				assertHistoryBacksState(t, e.StatePath)
+				state, err := store.Load(e.StatePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				restarted := &Engine{Config: e.Config, State: state, StatePath: e.StatePath, Apply: true, Runner: f}
+				if err = restarted.runDevices(context.Background(), "allow", a, e.State.IP, false); err != nil {
+					t.Fatal(err)
+				}
+				assertHistoryBacksState(t, e.StatePath)
+				assertDeviceIPs(t, e, f, "9.9.9.9", "208.67.222.222")
+			})
+		})
+	}
+}
+
+// Stopping the action while four targets are in flight and more wait returns
+// at once with the stop: every in-flight call ends with the parent's
+// cancellation, not its own time limit, no waiting target starts, and the
+// pass does not reload the registry.
+func TestStopDuringPassStartsNothingMore(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, f := passFixture(t)
+		var h heldCalls
+		f.gate = h.gate
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		e.State.IP = "208.67.222.222"
+		done := make(chan error, 1)
+		go func() { done <- e.runDevices(ctx, "allow", e.Config.Actions["allow"], e.State.IP, false) }()
+		calls := h.held()
+		for len(calls) == 1 {
+			h.release(calls[0])
+			calls = h.held()
 		}
-		for _, part := range []string{"nsg:update:one:managed-ip", ":database:", "docdb:put:"} {
-			if !changed(part) {
-				t.Errorf("in-flight write %s did not finish", part)
-			}
+		if len(calls) != maxTargetsInFlight {
+			t.Fatalf("%d targets in flight, want %d", len(calls), maxTargetsInFlight)
 		}
-		for _, part := range []string{"managed-one-b", "managed-one-c", "filesaccount", "secrets-vault", ":two:"} {
-			if changed(part) {
-				t.Errorf("wrote %s after the failed save", part)
+		stopped := time.Now()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "exceeded") {
+				t.Errorf("stopped pass returned %v", err)
 			}
+		default:
+			t.Error("the pass did not return when stopped")
+			for _, c := range h.held() {
+				h.release(c)
+			}
+			<-done
+		}
+		if took := time.Since(stopped); took != 0 {
+			t.Errorf("the stop took %s of fake time", took)
+		}
+		if late := h.held(); len(late) > len(calls) {
+			t.Errorf("calls started after the stop: %v", heldResources(late[len(calls):]))
 		}
 	})
 }

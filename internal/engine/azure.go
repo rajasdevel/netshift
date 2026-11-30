@@ -433,14 +433,16 @@ func (e *Engine) beginTargetWrite(ctx context.Context, name string, a config.Act
 			return rec, err
 		}
 	}
+	// History comes before the state, as in beginDeviceWrite: a saved intent
+	// always has its history record.
 	rec.At = e.now()
+	if err := e.record(rec); err != nil {
+		return rec, fmt.Errorf("cannot append history before write: %w", err)
+	}
 	s.PendingIP = desired
 	s.PendingChange = &rec
 	if err := e.save(); err != nil {
 		return rec, fmt.Errorf("cannot persist write intent: %w", err)
-	}
-	if err := e.record(rec); err != nil {
-		return rec, fmt.Errorf("cannot append history before write: %w", err)
 	}
 	return rec, nil
 }

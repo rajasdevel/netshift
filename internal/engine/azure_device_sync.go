@@ -215,10 +215,14 @@ func sameRecord(x, y DeviceRecord) bool {
 	return x.Version == y.Version && x.Identity == y.Identity && x.Revision == y.Revision && x.Retired == y.Retired && slices.Equal(x.IPs, y.IPs)
 }
 
-// beginDeviceWrite saves the intent of one external device write, in its
-// shared-state slot and in history, before the write is sent. Every external
+// beginDeviceWrite saves the intent of one external device write, in history
+// and in its shared-state slot, before the write is sent. Every external
 // mutation has a synced intent and a verified receipt; the slot also survives
 // process termination between those two steps.
+//
+// History comes first and the slot is staged only after it, so no state that
+// is saved, by this write or a concurrent target's, holds an intent that has
+// no history record.
 func (e *Engine) beginDeviceWrite(name string, r store.HistoryRecord) (store.HistoryRecord, error) {
 	r.Action = name
 	r.At = e.now()
@@ -239,11 +243,11 @@ func (e *Engine) beginDeviceWrite(name string, r store.HistoryRecord) (store.His
 			return r, err
 		}
 	}
-	s.Pending = &r
-	if err := e.save(); err != nil {
+	if err := e.record(r); err != nil {
 		return r, err
 	}
-	return r, e.record(r)
+	s.Pending = &r
+	return r, e.save()
 }
 
 // finishDeviceWrite records r verified and closes its slot.
