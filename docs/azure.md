@@ -142,6 +142,31 @@ retirement logs `retired_address_retained`, keeps the device record, and fails;
 fix or remove the unreadable record, then retry. Enrolling a retired identity
 fails with `identity is retired; use devices activate`.
 
+## Target order
+
+A device action works in two stages.
+
+1. Before any target is updated, NetShift reads every registry NSG and every
+   storage account and key vault IP list, runs its preflight checks, and
+   publishes the device record to each registry NSG, one at a time.
+2. It then reconciles the targets, up to 4 at once. Targets on the same
+   resource, such as two rules on one NSG, run one after another in the order
+   the profile lists them. When a slot frees, the earliest-listed waiting
+   target whose resource is free starts next.
+
+List the resources you use most first, so they are updated first. A preview
+(without `--apply`) runs targets one at a time, in listed order.
+
+An Azure failure at one target does not stop the others in that pass. The
+action reports every failure and its retry changes only what is still out of
+date. A failure in stage 1 stops the whole action. A failed local state or
+history write, or a stop, starts no further target; those already running
+finish.
+
+Each Azure CLI call is limited to 4 minutes, and the wait for a DocumentDB
+write has its own 4-minute limit. Both run within the action's timeout, so one
+hung call fails its target instead of using up the rest of the action's time.
+
 ## Why reconciliation always re-reads Azure
 
 Every periodic reconciliation (every 30 minutes by default; set

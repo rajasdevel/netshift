@@ -310,7 +310,8 @@ only edits the rules you select, preserves unrelated sources and comments, and
 never removes a device without an explicit `devices retire`.
 
 Get started with the read-only `init azure` command in the
-[Azure guide](docs/azure.md).
+[Azure guide](docs/azure.md), which also explains the order in which targets
+are updated.
 
 ## Documentation
 

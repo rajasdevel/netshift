@@ -20,6 +20,12 @@ change behavior.
 - Each Azure CLI call, and each wait for a DocumentDB write, now has its own
   4-minute limit inside the action's timeout, so one hung call fails its
   target instead of using up the rest of the action's time.
+- List the targets you use most first: a free slot goes to the earliest-listed
+  waiting target. The Azure guide now explains the order.
+
+### Docs
+
+- The README shows NetShift's icon, `docs/netshift.svg`.
 
 ### Build
 
