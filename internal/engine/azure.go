@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rajasdevel/netshift/internal/config"
 	"github.com/rajasdevel/netshift/internal/proc"
@@ -91,8 +92,47 @@ func singleOrList(single string, list []string) []string {
 // after its first "=") that starts with "@" with the contents of that local
 // file. Values here can come from Azure itself, such as a captured rule
 // description, so refuse them rather than risk uploading a local file.
-func (e *Engine) az(ctx context.Context, a config.ActionConfig, args []string) ([]byte, error) {
-	return runAz(ctx, e.Runner, a.AzureCLI, args)
+//
+// Each call has its own azCallTimeout within ctx, and runs without the
+// engine lock when ctx holds it (see hold).
+func (e *Engine) az(ctx context.Context, a config.ActionConfig, args []string) (out []byte, err error) {
+	call, cancel := context.WithTimeout(ctx, azCallTimeout)
+	defer cancel()
+	e.unheld(ctx, func() { out, err = runAz(call, e.Runner, a.AzureCLI, args) })
+	if err != nil && call.Err() != nil && ctx.Err() == nil {
+		err = fmt.Errorf("Azure CLI call exceeded %s: %w", azCallTimeout, err)
+	}
+	return out, err
+}
+
+// azCallTimeout bounds one Azure CLI call, and one DocumentDB wait, inside
+// the action's timeout, so one hung call fails its target, not the action.
+const azCallTimeout = 240 * time.Second
+
+// heldKey marks a context whose work holds Engine.mu.
+type heldKey struct{}
+
+// hold takes the engine lock for an action unless ctx already holds it, and
+// returns the context that says so and the function that releases it. The
+// lock is released only while az runs a command or a DocumentDB wait sleeps
+// (see unheld), so concurrent target items change and save state one at a
+// time, and each change-record-save sequence, which has no az call inside
+// it, is atomic.
+func (e *Engine) hold(ctx context.Context) (context.Context, func()) {
+	if ctx.Value(heldKey{}) != nil {
+		return ctx, func() {}
+	}
+	e.mu.Lock()
+	return context.WithValue(ctx, heldKey{}, true), e.mu.Unlock
+}
+
+// unheld runs wait without the engine lock when ctx holds it.
+func (e *Engine) unheld(ctx context.Context, wait func()) {
+	if ctx.Value(heldKey{}) != nil {
+		e.mu.Unlock()
+		defer e.mu.Lock()
+	}
+	wait()
 }
 
 // runAz runs the Azure CLI az with args, refusing file references (see az).

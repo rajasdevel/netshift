@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/rajasdevel/netshift/internal/config"
@@ -52,6 +53,8 @@ type Engine struct {
 	cachedActions    map[string]string // action fingerprints by name, cached by watch
 	savedFingerprint string            // hash of the state last written successfully
 	pendingSave      bool              // in-memory changes a quiet checkpoint must not skip
+	mu               sync.Mutex        // the one local writer while target items run (see hold)
+	writeFailed      bool              // a save or history append failed (see eachTarget)
 }
 
 // now returns the engine clock in UTC.
@@ -95,6 +98,8 @@ func (e *Engine) save() error {
 	if err == nil {
 		e.savedFingerprint = hash
 		e.pendingSave = false
+	} else {
+		e.writeFailed = true
 	}
 	return err
 }

@@ -80,6 +80,8 @@ func (e *Engine) checkTargets(ctx context.Context, checks []config.CheckConfig) 
 func (e *Engine) executeAction(ctx context.Context, name string, a config.ActionConfig, event store.Event, force bool) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(a.TimeoutSeconds)*time.Second)
 	defer cancel()
+	ctx, release := e.hold(ctx)
+	defer release()
 	s := e.State.Action(name)
 	policy := config.Fingerprint(a)
 	same := s.Verification != nil && s.Verification.Fingerprint == policy && s.Verification.Event == event

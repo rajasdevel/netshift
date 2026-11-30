@@ -525,7 +525,7 @@ func TestIPListRefusesAChangeMadeDuringPlanning(t *testing.T) {
 	e, f := allowlistFixture(t)
 	reads := 0
 	l := f.lists["storage:filesaccount"]
-	e.Runner = runnerFunc(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
+	e.Runner = serial(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
 		if args[0] == "storage" && args[2] == "show" {
 			if reads++; reads == 3 {
 				// Someone adds an address between the planning read and the write.
@@ -640,9 +640,14 @@ func TestIPListRefusesSurprisesAndLimits(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 		for key := range f.writes {
-			if strings.HasPrefix(key, "storage:") || strings.HasPrefix(key, "keyvault:") {
+			// A refused list read stops the action before any target. A full
+			// list fails only its own target: the vault still reaches the address.
+			if strings.HasPrefix(key, "storage:") || strings.HasPrefix(key, "keyvault:") && c.name != "full list" {
 				t.Errorf("%s: wrote %s", c.name, key)
 			}
+		}
+		if c.name == "full list" {
+			assertList(t, f, "keyvault:secrets-vault", "9.9.9.9/32", "4.2.2.0/24", "8.8.4.4/32")
 		}
 	}
 }
@@ -650,17 +655,21 @@ func TestIPListRefusesSurprisesAndLimits(t *testing.T) {
 func TestLateStaleListWriteIsCaught(t *testing.T) {
 	e, f := allowlistFixture(t)
 	driveDevice(t, e, "8.8.4.4")
-	stale := false
-	f.afterWrite = func(key string) {
+	stale, writes := false, f.writes["storage:add:filesaccount"]
+	e.Runner = serial(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
 		// A watcher with an old registry puts the previous address back just
-		// after this pass verified the list.
-		if key == "keyvault:add:secrets-vault" && !stale {
+		// after this pass verified the list, before the registry reload.
+		if !stale && f.writes["storage:add:filesaccount"] > writes && args[0] == "network" && args[2] == "show" {
 			stale = true
 			l := f.lists["storage:filesaccount"]
 			l.entries = append(l.entries, "8.8.4.4")
 		}
-	}
+		return f.Run(ctx, program, args, env)
+	})
 	driveDevice(t, e, "208.67.222.222")
+	if !stale {
+		t.Fatal("the stale write did not happen")
+	}
 	assertList(t, f, "storage:filesaccount", "9.9.9.9", "4.2.2.0/24", "208.67.222.222")
 }
 

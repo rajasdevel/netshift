@@ -1,0 +1,407 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"maps"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/rajasdevel/netshift/internal/config"
+	"github.com/rajasdevel/netshift/internal/store"
+)
+
+// serial runs a test's runner wrapper one call at a time, so the wrapper can
+// keep plain counters and edit the fake while a pass runs targets at once.
+func serial(fn runnerFunc) runnerFunc {
+	var mu sync.Mutex
+	return func(ctx context.Context, program string, args, env []string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return fn(ctx, program, args, env)
+	}
+}
+
+// passFixture is allowlistFixture with two more rules on NSG one, listed right
+// after its first, so the profile order is one, one-b, one-c, two, database,
+// cluster, files, secrets. sam@laptop is enrolled at 8.8.4.4.
+func passFixture(t *testing.T) (*Engine, *deviceCloud) {
+	t.Helper()
+	e, f := allowlistFixture(t)
+	a := e.Config.Actions["allow"]
+	n := f.nsgs[strings.ToLower(config.NSGResourceID(a.Targets[0]))]
+	var extra []config.Target
+	for i, id := range []string{"one-b", "one-c"} {
+		target := a.Targets[0]
+		target.ID, target.Rule = id, "managed-"+id
+		r := n.Rules[0]
+		r.Name, r.ID, r.Priority = target.Rule, expectedResourceID(target), r.Priority+1+i
+		r.Sources = slices.Clone(r.Sources)
+		n.Rules = append(n.Rules, r)
+		target.Template, target.RuleShape = captureTemplate(r), ruleShape(r)
+		extra = append(extra, target)
+	}
+	a.Targets = slices.Concat(a.Targets[:1], extra, a.Targets[1:])
+	e.Config.Actions["allow"] = a
+	if err := e.Config.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	e = deviceEngine(t, e.Config, f, e.Config.Identity)
+	driveDevice(t, e, "8.8.4.4")
+	return e, f
+}
+
+// targetByID returns a's target with this ID.
+func targetByID(a config.ActionConfig, id string) config.Target {
+	return a.Targets[slices.IndexFunc(a.Targets, func(t config.Target) bool { return t.ID == id })]
+}
+
+// callResource names the Azure resource an Azure CLI call reads or changes:
+// an NSG, a PostgreSQL server, a DocumentDB cluster, or a list's account or vault.
+func callResource(args []string) string {
+	switch args[0] {
+	case "network":
+		name := argValue(args, "--nsg-name")
+		if name == "" {
+			name = argValue(args, "--name")
+		}
+		return "nsg:" + strings.ToLower(name)
+	case "tag":
+		id := argValue(args, "--resource-id")
+		return "nsg:" + strings.ToLower(id[strings.LastIndex(id, "/")+1:])
+	case "postgres":
+		return "pg:" + strings.ToLower(argValue(args, "--server-name"))
+	case "rest":
+		cluster, _, _ := strings.Cut(argValue(args, "--url"), "/firewallRules")
+		return "docdb:" + strings.ToLower(cluster[strings.LastIndex(cluster, "/")+1:])
+	case "storage":
+		return "storage:" + strings.ToLower(cmp.Or(argValue(args, "--account-name"), argValue(args, "--name")))
+	}
+	return args[0] + ":" + strings.ToLower(argValue(args, "--name"))
+}
+
+// sleepEachCall makes every Azure CLI call take a second of fake time.
+func sleepEachCall(context.Context, []string) error {
+	time.Sleep(time.Second)
+	return nil
+}
+
+// A pass reconciles independent targets at once but never two targets of one
+// resource. Every call sleeps in fake time, so items that overlap have calls
+// that overlap; a sequential pass never has two calls in flight.
+func TestPassRunsTargetsConcurrentlyOnePerResource(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, f := passFixture(t)
+		var mu sync.Mutex
+		perResource, inFlight, peak := map[string]int{}, 0, 0
+		f.gate = func(ctx context.Context, args []string) error {
+			r := callResource(args)
+			mu.Lock()
+			perResource[r]++
+			inFlight++
+			peak = max(peak, inFlight)
+			if perResource[r] > 1 {
+				t.Errorf("two calls on %s at once: %v", r, args)
+			}
+			mu.Unlock()
+			time.Sleep(time.Second)
+			mu.Lock()
+			perResource[r]--
+			inFlight--
+			mu.Unlock()
+			return nil
+		}
+		driveDevice(t, e, "208.67.222.222")
+		if peak < 2 || peak > maxTargetsInFlight {
+			t.Fatalf("at most %d calls were in flight; want 2 to %d", peak, maxTargetsInFlight)
+		}
+		assertDeviceIPs(t, e, f, "9.9.9.9", "208.67.222.222")
+		assertList(t, f, "storage:filesaccount", "9.9.9.9", "4.2.2.0/24", "208.67.222.222")
+	})
+}
+
+// heldCalls holds every Azure CLI call until the test releases it.
+type heldCalls struct {
+	mu    sync.Mutex
+	calls []*heldCall
+}
+
+type heldCall struct {
+	resource, name string
+	release        chan struct{}
+}
+
+func (h *heldCalls) gate(ctx context.Context, args []string) error {
+	c := &heldCall{callResource(args), argValue(args, "--name"), make(chan struct{})}
+	h.mu.Lock()
+	h.calls = append(h.calls, c)
+	h.mu.Unlock()
+	select {
+	case <-c.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// held waits until the engine is blocked and returns the calls it waits on.
+func (h *heldCalls) held() []*heldCall {
+	synctest.Wait()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.calls)
+}
+
+func (h *heldCalls) release(c *heldCall) {
+	h.mu.Lock()
+	h.calls = slices.DeleteFunc(h.calls, func(x *heldCall) bool { return x == c })
+	h.mu.Unlock()
+	close(c.release)
+}
+
+func heldResources(calls []*heldCall) []string {
+	var out []string
+	for _, c := range calls {
+		out = append(out, c.resource)
+	}
+	return slices.Sorted(slices.Values(out))
+}
+
+// A free slot goes to the earliest-listed target whose resource is free: the
+// database starts while NSG one's other rules wait, and when NSG one's first
+// rule finishes, its next rule starts before the later storage account.
+func TestPassAdmitsTargetsInProfileOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, f := passFixture(t)
+		var h heldCalls
+		f.gate = h.gate
+		e.State.IP = "208.67.222.222"
+		done := make(chan error, 1)
+		go func() {
+			done <- e.runDevices(context.Background(), "allow", e.Config.Actions["allow"], e.State.IP, false)
+		}()
+		// Reads, preflight, and the record publish run one call at a time.
+		calls := h.held()
+		for len(calls) == 1 {
+			h.release(calls[0])
+			calls = h.held()
+		}
+		if len(calls) == 0 {
+			t.Fatal("no two targets were ever in flight")
+		}
+		first := []string{"docdb:cluster-one", "nsg:one", "nsg:two", "pg:database"}
+		if got := heldResources(calls); !slices.Equal(got, first) {
+			t.Fatalf("first targets in flight %v, want %v", got, first)
+		}
+		for {
+			i := slices.IndexFunc(calls, func(c *heldCall) bool { return c.resource == "nsg:one" })
+			if i < 0 {
+				t.Fatalf("NSG one has no call in flight: %v", heldResources(calls))
+			}
+			if calls[i].name == "managed-one-b" {
+				break
+			}
+			if calls[i].name != "managed-ip" {
+				t.Fatalf("NSG one is serving %s before managed-one-b", calls[i].name)
+			}
+			h.release(calls[i])
+			calls = h.held()
+		}
+		if got := heldResources(calls); !slices.Equal(got, first) {
+			t.Fatalf("after NSG one's first rule, in flight %v, want %v", got, first)
+		}
+		for calls = h.held(); len(calls) > 0; calls = h.held() {
+			for _, c := range calls {
+				h.release(c)
+			}
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		assertDeviceIPs(t, e, f, "9.9.9.9", "208.67.222.222")
+	})
+}
+
+// A call that never answers fails its own target when its time limit ends,
+// not the action: the other targets reach the address meanwhile, and the
+// retry writes nothing to them again.
+func TestHungCallFailsOnlyItsTarget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, f := passFixture(t)
+		a := e.Config.Actions["allow"]
+		hang := true
+		f.gate = func(ctx context.Context, args []string) error {
+			if hang && args[0] == "postgres" && (args[3] == "create" || args[3] == "update") {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			return sleepEachCall(ctx, args)
+		}
+		e.State.IP = "208.67.222.222"
+		start := time.Now()
+		err := e.runDevices(context.Background(), "allow", a, e.State.IP, false)
+		if err == nil || !strings.Contains(err.Error(), "database: ") || !strings.Contains(err.Error(), "exceeded 4m0s") {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); took < azCallTimeout || took > azCallTimeout+time.Minute {
+			t.Fatalf("took %s", took)
+		}
+		assertDeviceIPs(t, e, f, "9.9.9.9", "208.67.222.222")
+		assertList(t, f, "storage:filesaccount", "9.9.9.9", "4.2.2.0/24", "208.67.222.222")
+		if got := f.docIPs(t)[deviceRuleTarget(e.Config, targetByID(a, "cluster"), e.Config.Identity).Rule]; got != "208.67.222.222" {
+			t.Fatalf("DocumentDB rule at %s", got)
+		}
+		hang = false
+		before := maps.Clone(f.writes)
+		if err = e.runDevices(context.Background(), "allow", a, e.State.IP, false); err != nil {
+			t.Fatal(err)
+		}
+		for key, n := range f.writes {
+			if n != before[key] && !strings.Contains(key, ":database:") {
+				t.Errorf("the retry wrote %s again", key)
+			}
+		}
+		own := deviceRuleTarget(e.Config, targetByID(a, "database"), e.Config.Identity)
+		if got := f.pg[own.Server][own.Rule].StartIP; got != "208.67.222.222" {
+			t.Fatalf("PostgreSQL rule at %s", got)
+		}
+	})
+}
+
+// openIntents returns the operation IDs of the device and metadata intents in
+// the history beside statePath that no later record closed.
+func openIntents(t *testing.T, statePath string) map[string]store.HistoryRecord {
+	t.Helper()
+	open := map[string]store.HistoryRecord{}
+	for r, err := range store.ScanHistory(store.HistoryPath(statePath)) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch r.Status {
+		case statusDeviceIntent, statusDeviceCreateIntent, statusDeviceDeleteIntent, statusMetadataIntent:
+			if r.OperationID == "" {
+				t.Fatalf("intent without an operation ID: %+v", r)
+			}
+			open[r.OperationID] = r
+		case statusDeviceVerified, statusDeviceReconciled, statusDeviceSuperseded:
+			if _, ok := open[r.OperationID]; !ok {
+				t.Fatalf("%s for an unknown operation: %+v", r.Status, r)
+			}
+			delete(open, r.OperationID)
+		}
+	}
+	return open
+}
+
+// A write whose response is lost while a sibling succeeds: what reached disk
+// keeps the lost write's intent open, beside the sibling's receipt, and a
+// restart from disk settles it without sending the write again.
+func TestLostResponseKeepsItsIntentBesideASiblingReceipt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, f := passFixture(t)
+		a := e.Config.Actions["allow"]
+		f.gate = sleepEachCall
+		f.failAfter = "storage:add:filesaccount"
+		e.State.IP = "208.67.222.222"
+		err := e.runDevices(context.Background(), "allow", a, e.State.IP, false)
+		if err == nil || !strings.Contains(err.Error(), "files: ") {
+			t.Fatal(err)
+		}
+		state, err := store.Load(e.StatePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := state.Action("allow")
+		slot := s.SharedHistory[strings.ToLower(expectedResourceID(targetByID(a, "files"))+"#")]
+		if slot == nil || slot.Pending == nil {
+			t.Fatal("the lost write's intent was not saved")
+		}
+		if got := s.Targets["secrets"]; got == nil || got.AppliedIP != "208.67.222.222" {
+			t.Fatal("the sibling's receipt was not saved")
+		}
+		open := openIntents(t, e.StatePath)
+		if len(open) != 1 || open[slot.Pending.OperationID].Target != "files" {
+			t.Fatalf("open intents %v, want only the saved files intent %s", open, slot.Pending.OperationID)
+		}
+		writes := f.writes["storage:add:filesaccount"]
+		restarted := &Engine{Config: e.Config, State: state, StatePath: e.StatePath, Apply: true, Runner: f}
+		if err = restarted.runDevices(context.Background(), "allow", a, e.State.IP, false); err != nil {
+			t.Fatal(err)
+		}
+		if f.writes["storage:add:filesaccount"] != writes {
+			t.Fatal("the landed write was sent again")
+		}
+		if open = openIntents(t, e.StatePath); len(open) != 0 {
+			t.Fatalf("intents left open: %v", open)
+		}
+	})
+}
+
+// A failed intent save admits no further target. Items already in flight
+// finish; targets not yet started send no write.
+func TestFailedSaveStopsAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, f := passFixture(t)
+		f.gate = sleepEachCall
+		two := expectedResourceID(targetByID(e.Config.Actions["allow"], "two")) + "#"
+		failed := false
+		e.Save = func(s *store.State) error {
+			if !failed && e.pendingWrite("allow", two) != nil {
+				failed = true
+				return errors.New("disk full")
+			}
+			return store.Save(e.StatePath, s)
+		}
+		before := maps.Clone(f.writes)
+		e.State.IP = "208.67.222.222"
+		err := e.runDevices(context.Background(), "allow", e.Config.Actions["allow"], e.State.IP, false)
+		if err == nil || !strings.Contains(err.Error(), "two: disk full") || !strings.Contains(err.Error(), "not started") {
+			t.Fatal(err)
+		}
+		changed := func(part string) bool {
+			for key, n := range f.writes {
+				if n != before[key] && strings.Contains(key, part) {
+					return true
+				}
+			}
+			return false
+		}
+		for _, part := range []string{"nsg:update:one:managed-ip", ":database:", "docdb:put:"} {
+			if !changed(part) {
+				t.Errorf("in-flight write %s did not finish", part)
+			}
+		}
+		for _, part := range []string{"managed-one-b", "managed-one-c", "filesaccount", "secrets-vault", ":two:"} {
+			if changed(part) {
+				t.Errorf("wrote %s after the failed save", part)
+			}
+		}
+	})
+}
+
+// A DocumentDB write that Azure never finishes is bounded by the wait's own
+// limit, well inside the action's timeout, and fails only its target.
+func TestStuckDocumentDBWaitHasItsOwnDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, f := passFixture(t)
+		f.cluster().lag = math.MaxInt
+		ctx, cancel := context.WithTimeout(context.Background(), 900*time.Second) // the default action timeout
+		defer cancel()
+		e.State.IP = "208.67.222.222"
+		start := time.Now()
+		err := e.runDevices(ctx, "allow", e.Config.Actions["allow"], e.State.IP, false)
+		if err == nil || !strings.Contains(err.Error(), "cluster: ") || !strings.Contains(err.Error(), "still InProgress") {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); ctx.Err() != nil || took > azCallTimeout+time.Minute {
+			t.Fatalf("took %s", took)
+		}
+		assertDeviceIPs(t, e, f, "9.9.9.9", "208.67.222.222")
+	})
+}

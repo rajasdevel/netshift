@@ -6,6 +6,17 @@ change behavior.
 
 ## Unreleased
 
+### Changes
+
+- A device action now reconciles up to four targets at once, in the order the
+  profile lists them, after the registry reads and record publish. Rules on one
+  NSG still change one at a time. A failing target no longer stops the targets
+  after it: the action finishes the others, and its retry changes only what
+  is still out of date.
+- Each Azure CLI call, and each wait for a DocumentDB write, now times out
+  after 4 minutes, so one hung call fails its target instead of the whole
+  action's timeout.
+
 ### Build
 
 - Built with Go 1.27.4, which `go.mod` now requires; a release cannot be

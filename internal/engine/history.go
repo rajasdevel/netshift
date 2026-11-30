@@ -16,11 +16,15 @@ func (e *Engine) record(r store.HistoryRecord) error {
 	if r.Identity == "" {
 		r.Identity = e.Config.Identity
 	}
-	if e.History != nil {
-		return e.History(r)
+	var err error
+	switch {
+	case e.History != nil:
+		err = e.History(r)
+	case e.StatePath == "":
+		err = errors.New("history requires a state path")
+	default:
+		err = store.AppendHistory(store.HistoryPath(e.StatePath), r)
 	}
-	if e.StatePath == "" {
-		return errors.New("history requires a state path")
-	}
-	return store.AppendHistory(store.HistoryPath(e.StatePath), r)
+	e.writeFailed = e.writeFailed || err != nil
+	return err
 }
