@@ -6,6 +6,21 @@ change behavior.
 
 ## Unreleased
 
+### Changes
+
+- A device action now reconciles up to four targets at once, in the order the
+  profile lists them, after the registry reads and record publish. Rules on one
+  NSG still change one at a time. While targets are being reconciled, an Azure
+  failure at one target no longer stops the targets after it: the action
+  finishes the others, and its retry changes only what is still out of date.
+  A failed local state or history write, or a stop, still starts no further
+  target; those already running finish. A failure in the steps before the
+  targets (registry and list reads, preflight checks, the record publish)
+  still stops the whole action, as before.
+- Each Azure CLI call, and each wait for a DocumentDB write, now has its own
+  4-minute limit inside the action's timeout, so one hung call fails its
+  target instead of using up the rest of the action's time.
+
 ### Build
 
 - Built with Go 1.27.4, which `go.mod` now requires; a release cannot be

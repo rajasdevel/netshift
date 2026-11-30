@@ -28,7 +28,7 @@ func TestUnchangedReconciliationObservesConcurrentRegistryChange(t *testing.T) {
 			driveDevice(t, e, "8.8.4.4")
 			a := e.Config.Actions["allow"]
 			changed := false
-			e.Runner = runnerFunc(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
+			e.Runner = serial(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
 				if !changed && args[0] == "postgres" && args[3] == "list" {
 					changed = true
 					for _, n := range cloud.nsgs {

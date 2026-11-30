@@ -101,6 +101,7 @@ internal/engine/azure_nsg_sources.go
 internal/engine/azure_reconcile_test.go
 internal/engine/azure_shared_history.go
 internal/engine/azure_shared_history_test.go
+internal/engine/azure_target_pass_test.go
 internal/engine/checks.go
 internal/engine/engine.go
 internal/engine/engine_test.go

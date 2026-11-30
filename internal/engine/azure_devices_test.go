@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,7 +23,13 @@ import (
 // that replaces a rule whose name differs only in case. Writes are counted by
 // "kind:verb:parent:name" keys; failAfter makes one write land and then time
 // out (ambiguous), and reject makes one write fail without landing.
+//
+// mu guards the fake: the engine runs target items concurrently. afterWrite
+// runs under it, so it must not call Run. gate, when set, runs before each
+// call outside mu, so a test can hold or slow calls in fake time.
 type deviceCloud struct {
+	mu         sync.Mutex
+	gate       func(ctx context.Context, args []string) error
 	nsgs       map[string]*azureNSG
 	pg         map[string]map[string]azureRule
 	docdb      map[string]*docCluster // by lowercase cluster resource ID
@@ -80,6 +87,13 @@ func foldKey[V any](m map[string]V, name string) (string, bool) {
 	return name, false
 }
 func (f *deviceCloud) Run(ctx context.Context, program string, args, env []string) ([]byte, error) {
+	if f.gate != nil {
+		if err := f.gate(ctx, args); err != nil {
+			return nil, err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -778,7 +792,7 @@ func TestNoOpDeviceReconcileSpawnsOnlyNecessaryCommands(t *testing.T) {
 	e, f := deviceFixture(t)
 	driveDevice(t, e, "8.8.4.4")
 	var commands []string
-	e.Runner = runnerFunc(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
+	e.Runner = serial(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
 		commands = append(commands, strings.Join(args[:4], " "))
 		return f.Run(ctx, program, args, env)
 	})
@@ -900,7 +914,7 @@ func TestConvergenceRepublishesARevertedOwnRecord(t *testing.T) {
 	var log bytes.Buffer
 	e.Log = eventlog.Logger{Out: &log}
 	tagWrites, reads := 0, 0
-	e.Runner = runnerFunc(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
+	e.Runner = serial(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
 		if args[0] == "tag" {
 			tagWrites++
 		} else if tagWrites == len(f.nsgs) && args[0] == "network" && args[2] == "show" {
@@ -931,7 +945,7 @@ func TestConvergenceSavesNoReceiptWithoutTheCurrentAddress(t *testing.T) {
 	key := deviceTag(a, e.Config.Identity, false)
 	stale := registryNSG(f, a, 0).Tags[key]
 	readBack := false
-	e.Runner = runnerFunc(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
+	e.Runner = serial(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
 		out, err := f.Run(ctx, program, args, env)
 		if err != nil || args[0] == "tag" {
 			readBack = err == nil
@@ -1114,7 +1128,7 @@ func TestTemplateDescriptionIsRestoredAsOneArgument(t *testing.T) {
 		t.Fatal(err)
 	}
 	var creates [][]string
-	e.Runner = runnerFunc(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
+	e.Runner = serial(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
 		if args[0] == "network" && args[3] == "create" {
 			creates = append(creates, args)
 		}
@@ -1143,7 +1157,7 @@ func TestTemplateDescriptionIsRestoredAsOneArgument(t *testing.T) {
 func TestMalformedAzureJSONNamesTheResource(t *testing.T) {
 	e, f := deviceFixture(t)
 	a := e.Config.Actions["allow"]
-	e.Runner = runnerFunc(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
+	e.Runner = serial(func(ctx context.Context, program string, args, env []string) ([]byte, error) {
 		if args[0] == "network" && args[2] == "show" && argValue(args, "--name") == "two" {
 			return []byte("not json"), nil
 		}

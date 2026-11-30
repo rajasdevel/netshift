@@ -88,6 +88,8 @@ func (e *Engine) cleanupRetiredDevice(ctx context.Context, name string, a config
 // lists every address of id and the pair marks the retirement unfinished;
 // the error is returned once every target has been visited.
 func (e *Engine) retireDevice(ctx context.Context, name string, a config.ActionConfig, id string) error {
+	ctx, release := e.hold(ctx)
+	defer release()
 	user, _, _ := strings.Cut(id, "@")
 	localUser, _, _ := strings.Cut(e.Config.Identity, "@")
 	if user != localUser {
@@ -493,6 +495,8 @@ func devicesAction(f *cmdline.Line, c config.Config, opts *DevicesOptions) (conf
 // A retirement found in the cloud is cleaned up and then reported as
 // errIdentityRetired, so enrolling a retired identity never exits 0.
 func (e *Engine) enrollDevice(ctx context.Context, name string, a config.ActionConfig, activate bool) error {
+	ctx, release := e.hold(ctx)
+	defer release()
 	o := e.Observer.Observe(ctx, "")
 	if !o.Verified {
 		return fmt.Errorf("cannot confirm current IP: %w", o.Err)
