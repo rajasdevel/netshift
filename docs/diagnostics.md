@@ -23,6 +23,21 @@ warnings. Credentials and Azure CLI
 cache refresh remain the CLI's responsibility. Tools invoked inside your scripts
 must be checked separately.
 
+If Azure updates keep failing, check `status` and the event log even if you
+already received a failure notice. An incident can span an IP change. With
+notifications enabled, NetShift sends one failure notice per incident, so a
+new IP during the same incident may bring no further notice. If the Azure
+CLI reports an expired login, run `az login` as the service user, then run
+`doctor --azure` again. The service retries automatically. The delay between
+retries doubles up to `monitor.max_retry_seconds`. Look for
+`action_completed` for the affected action to confirm recovery.
+
+A message containing `Azure CLI call exceeded 4m0s` identifies a single
+call that hit its limit. A DocumentDB wait has its own four-minute limit
+and reports the last observed rule state. If the action ran for `timeout_seconds`
+before reporting `context deadline exceeded`, check the duration of the
+[entire pass](azure.md#target-order), including setup reads.
+
 A service installed without `--start` is a warning ("installed, not started").
 An enabled service that is not running fails, as does a service manager that
 does not answer; on macOS, read `~/Library/Logs/NetShift/PROFILE.stderr.log`.

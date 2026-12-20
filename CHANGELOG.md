@@ -4,7 +4,7 @@ All notable changes to NetShift are documented here. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may
 change behavior.
 
-## Unreleased
+## 0.8.0 — 2026-12-20
 
 ### Changes
 
@@ -23,14 +23,20 @@ change behavior.
 - List the targets you use most first: a free slot goes to the earliest-listed
   waiting target. The Azure guide now explains the order.
 
+### Fixes
+
+- If saving an Azure write intent fails, a later checkpoint no longer
+  records the unsent target change as pending.
+
 ### Docs
 
-- The README shows NetShift's icon, `docs/netshift.svg`.
+- The diagnostics guide explains how to recover from an expired Azure login
+  and distinguish a single CLI timeout from the overall action deadline.
 
 ### Build
 
-- Built with Go 1.27.4, which `go.mod` now requires; a release cannot be
-  built with an older toolchain.
+- Building from source requires Go 1.27.4 or later. The release workflow uses
+  the current stable Go toolchain.
 
 ## 0.7.1 — 2026-11-07
 

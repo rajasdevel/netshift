@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/rajasdevel/netshift/internal/config"
 	"github.com/rajasdevel/netshift/internal/store"
@@ -223,10 +221,6 @@ func sameRecord(x, y DeviceRecord) bool {
 // and in its shared-state slot, before the write is sent. Every external
 // mutation has a synced intent and a verified receipt; the slot also survives
 // process termination between those two steps.
-//
-// History comes first and the slot is staged only after it, so no state that
-// is saved, by this write or a concurrent target's, holds an intent that has
-// no history record.
 func (e *Engine) beginDeviceWrite(name string, r store.HistoryRecord) (store.HistoryRecord, error) {
 	r.Action = name
 	r.At = e.now()
@@ -247,11 +241,7 @@ func (e *Engine) beginDeviceWrite(name string, r store.HistoryRecord) (store.His
 			return r, err
 		}
 	}
-	if err := e.record(r); err != nil {
-		return r, err
-	}
-	s.Pending = &r
-	return r, e.save()
+	return r, e.saveSharedIntent(s, r)
 }
 
 // finishDeviceWrite records r verified and closes its slot.
@@ -989,72 +979,6 @@ func (e *Engine) convergeDevices(ctx context.Context, name string, a config.Acti
 		}
 	}
 	return errors.New("device registry changed during reconciliation; retry scheduled with fresh state")
-}
-
-// maxTargetsInFlight bounds how many targets one pass reconciles at once.
-const maxTargetsInFlight = 4
-
-// eachTarget runs item for every target, at most maxTargetsInFlight at once
-// and one at a time per Azure resource (see targetResource). A free slot goes
-// to the earliest-listed target whose resource is free, so a busy NSG does
-// not hold back a later database. Items hold the engine lock except inside az
-// (see hold). A stop or a failed save or history append admits no further
-// target; started items always finish. It returns every failure, joined in
-// profile order.
-func (e *Engine) eachTarget(ctx context.Context, targets []config.Target, item func(context.Context, config.Target) error) error {
-	ctx, release := e.hold(ctx)
-	defer release()
-	limit := maxTargetsInFlight
-	if !e.Apply {
-		limit = 1 // a preview reports its plan in profile order
-	}
-	finished := sync.NewCond(&e.mu)
-	errs := make([]error, len(targets)+1)
-	started := make([]bool, len(targets))
-	busy := map[string]bool{}
-	running := 0
-	e.writeFailed = false
-	for {
-		next := -1
-		for i := 0; next < 0 && i < len(targets) && running < limit && ctx.Err() == nil && !e.writeFailed; i++ {
-			if !started[i] && !busy[targetResource(targets[i])] {
-				next = i
-			}
-		}
-		if next < 0 && running == 0 {
-			break
-		}
-		if next < 0 {
-			finished.Wait()
-			continue
-		}
-		t, key := targets[next], targetResource(targets[next])
-		started[next], busy[key] = true, true
-		running++
-		go func() {
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			if err := item(ctx, t); err != nil {
-				errs[next] = fmt.Errorf("%s: %w", t.ID, err)
-			}
-			busy[key] = false
-			running--
-			finished.Signal()
-		}()
-	}
-	if slices.Contains(started, false) {
-		errs[len(targets)] = cmp.Or(ctx.Err(), errors.New("a local state or history write failed; later targets were not started"))
-	}
-	return errors.Join(errs...)
-}
-
-// targetResource is the case-folded Azure resource that t's item changes: an
-// NSG rule's NSG, a database rule's server, or a list's account or vault.
-func targetResource(t config.Target) string {
-	if t.Kind == config.KindNSG {
-		return strings.ToLower(config.NSGResourceID(t))
-	}
-	return strings.ToLower(strings.TrimSuffix(expectedResourceID(t), "/"+t.Rule))
 }
 
 // devicesConverged reports whether after, read once reconciliation finished,
