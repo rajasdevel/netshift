@@ -141,18 +141,34 @@ Repository settings, once:
 - Protect `main` with a branch ruleset (not classic branch protection, which
   Scorecard cannot read with the default token) that blocks force pushes and
   deletion, requires branches to be up to date, and requires pull requests
-  with one approval and the `Check` and
-  `CodeQL` jobs: `check (ubuntu-24.04)`, `check (macos-15)`,
-  `check (windows-2025)`, `analyze (go)`, and `analyze (actions)`. Let the
-  repository admin role bypass it for pull requests only, so a sole maintainer
-  can merge their own pull request (`gh pr merge --admin`) while Dependabot's
-  still need an approval. Leave "Require review from Code Owners" off.
+  with one code owner approval and approval of the latest reviewable push
+  by someone other than the pusher. Require `check (ubuntu-24.04)`,
+  `check (macos-15)`, `check (windows-2025)`, `analyze (go)` and
+  `analyze (actions)` from GitHub Actions, plus the aggregate `CodeQL`
+  result from GitHub Advanced Security. Keep the repository administrator
+  bypass limited to pull requests so the sole maintainer can merge their
+  own changes after all six checks pass.
 - Protect `v*` tags with a tag ruleset so only maintainers can create, move, or
   delete them.
 - Set the default workflow token permissions to read-only (Settings → Actions →
   General); the release job requests its own write permissions.
 - List a public contact on the maintainer's GitHub profile; the security
   policy points to it.
+
+## Routine maintenance
+
+Dependabot groups routine updates monthly after a seven-day cooldown.
+Review the `action-patches` group separately. Check that the diff only
+updates existing pins and that each commit matches its upstream release.
+For a reviewed patch PR, enable GitHub auto-merge and approve the latest
+push. GitHub waits for required checks. Review other updates individually.
+Security updates stay enabled between batches.
+
+Check, CodeQL and Scorecard run weekly. GitHub can disable scheduled runs
+after 60 days of inactivity in a public repository. If a schedule stops,
+re-enable the workflow in Actions. Keep release tags and publication manual.
+
+## Release steps
 
 For each release:
 
