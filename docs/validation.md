@@ -1,10 +1,10 @@
 # Validation record
 
-Results for `0.7.1`, last updated 2026-11-07.
+Results for `0.8.0`, last updated 2026-12-20.
 
 | Evidence | Result | Scope |
 | --- | --- | --- |
-| Go tests, race detector, vet, staticcheck, govulncheck | PASS | All Go tests; macOS ARM64, Go 1.27.3 |
+| Go tests, race detector, vet, staticcheck, govulncheck | PASS | All Go tests; macOS ARM64, Go 1.27.5 |
 | Fuzzing | PASS | Profile parsing, IP canonicalization, and Azure device and history tags, 30 seconds each (`make fuzz`); seeds run in every `go test` |
 | Native macOS service | PASS | macOS ARM64: install without `--start` (nothing runs; `doctor` warns), start, a command hook run while offline, `--replace` refusal for another profile file, `status`, `logs`, `test-event`, stop, restart, and uninstall keeping user data |
 | Native Linux service | CI | Ubuntu 24.04 in the `Check` workflow, which must pass before a release is tagged |
@@ -14,12 +14,13 @@ Results for `0.7.1`, last updated 2026-11-07.
 | Interrupted work | PASS | A restart resumes pending checks without repeating a successful command; scheduled device reconciliation still notices a remote retirement |
 | Notifications | PASS | Failure threshold, cooldown, one failure and one recovery notice per incident, literal arguments; a missing notification helper does not affect actions |
 | Local events and simulation | PASS | Opt-in interface and resume events; `test-event` previews without side effects, and applied simulations refuse Azure before any command runs |
-| Idle cost | PASS | 1,000 quiet polls of command and Azure profiles: zero allocations, state writes, subprocesses, checks, or notifications; real 60-second macOS samples |
-| Against 0.6.0 | PASS | 60 seconds side by side on macOS ARM64 with 5-second polls: 0.060% of one core and 12.6 MiB median RSS, against 0.063% and 12.9 MiB for 0.6.0; neither wrote state or logged |
-| Binary size | PASS | `make size-check`: every release binary is 1.7–1.9% larger than `scripts/size-baseline.json` (the 0.6.0 sizes), within the 10% limit |
+| Idle cost | PASS | 1,000 quiet polls of command and Azure profiles: zero allocations, state writes, subprocesses, checks, or notifications |
+| Against 0.6.0 | Historical (0.7.1) | 60 seconds side by side on macOS ARM64 with 5-second polls: 0.060% of one core and 12.6 MiB median RSS, against 0.063% and 12.9 MiB for 0.6.0; neither wrote state or logged |
+| Binary size | PASS | `make size-check`: all six release binaries stay within the 10% limit relative to the 0.6.0 baseline |
 | Idle and restart behavior | PASS | Over 130 state transitions, including errors, retries, local events, and restarts, the quiet-poll shortcut saves exactly when a full comparison would; a failed save blocks actions; `testing/synctest` timer tests cover long work, a late first tick, the full delay after work, and prompt cancellation |
 | Azure reconciliation | PASS | Every pass rereads Azure; simulated peer enrollment, remote retirement, and unfinished writes keep their safety checks |
-| DocumentDB, storage, and key vault | PASS | Fakes of the Azure CLI 2.90 behavior (overlap-skipping add, removal by network, key vault /32 entries, DocumentDB long-running writes, paging, and a rule list that lags behind writes): per-device rules, unrelated entries and settings kept, late and interrupted writes, retirement, and limits. Live on a maintainer's subscription: enrollment of 0.7.0 added rules to two DocumentDB clusters and addresses to six storage accounts and four key vaults, with no removals (one DocumentDB write failed on the lagging list, the failure 0.7.1 fixes, and succeeded on a rerun); on a staging cluster, NetShift 0.7.1's own create, update, and delete of a throwaway rule for a TEST-NET-1 address each waited for the lagging list and passed (5, 7, and 4 seconds), and a direct read then reported the rule not found; the 0.7.1 code runs as the maintainer's macOS service and reconciled all 33 live targets with no change. Retirement and removals have not been run against live Azure |
+| DocumentDB, storage, and key vault | PASS | Fakes of the Azure CLI 2.90 behavior (overlap-skipping add, removal by network, key vault /32 entries, DocumentDB long-running writes, paging, and a rule list that lags behind writes): per-device rules, unrelated entries and settings kept, late and interrupted writes, retirement, and limits |
+| Concurrent device updates | PASS | Tests cover the four-target limit, profile order, serialization on one resource, partial failures, retry, cancellation, and local persistence failures |
 | Public files and recipes | PASS | Explicit file manifest, a private-profile leak canary, refusal of path traversal and symlinks in archives, fixed archive metadata; recipes tested with a fake provider CLI |
 | Examples | PASS | The command example, the synthetic Azure example, and all three recipe profiles validate without credentials |
 
@@ -52,7 +53,8 @@ Concurrent-client tests use independent engines, state, and history, and a
 local HTTP API with a barrier that forces overlapping writes. They cover
 keeping both current IPs, reusing PostgreSQL rule names, and retirement racing
 with updates. They do not prove atomic real Azure writes or production
-contention behavior.
+contention behavior. No end-to-end speedup on live Azure has been measured
+under controlled conditions.
 
 ## Release verification
 

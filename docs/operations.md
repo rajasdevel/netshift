@@ -191,7 +191,10 @@ role definition.
   one successful source; failures or disagreement never supply a new IP.
 - **Sequential actions.** Observation and actions share one loop, so a slow
   action delays the next observation. Some PostgreSQL operations take about a
-  minute even for one rule. Device actions default to a 900-second deadline,
+  minute even for one rule. Within a device action, setup reads and record
+  publication run sequentially. The [target pass](azure.md#target-order) runs
+  up to four targets at once. Each CLI call and DocumentDB wait has a
+  four-minute limit within the action deadline, which defaults to 900 seconds,
   configurable up to 1800 seconds. A second IP change during a long action is
   handled after it finishes, fails, or is stopped. Stopping the service cancels
   the action and keeps its journal for reconciliation.

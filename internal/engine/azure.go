@@ -94,11 +94,11 @@ func singleOrList(single string, list []string) []string {
 // description, so refuse them rather than risk uploading a local file.
 //
 // Each call has its own azCallTimeout within ctx, and runs without the
-// engine lock when ctx holds it (see hold).
+// target pass lock while waiting for the CLI (see waitForAzure).
 func (e *Engine) az(ctx context.Context, a config.ActionConfig, args []string) (out []byte, err error) {
 	call, cancel := context.WithTimeout(ctx, azCallTimeout)
 	defer cancel()
-	e.unheld(ctx, func() { out, err = runAz(call, e.Runner, a.AzureCLI, args) })
+	e.waitForAzure(func() { out, err = runAz(call, e.Runner, a.AzureCLI, args) })
 	if err != nil && call.Err() != nil && ctx.Err() == nil {
 		err = fmt.Errorf("Azure CLI call exceeded %s: %w", azCallTimeout, err)
 	}
@@ -108,32 +108,6 @@ func (e *Engine) az(ctx context.Context, a config.ActionConfig, args []string) (
 // azCallTimeout bounds one Azure CLI call, and one DocumentDB wait, inside
 // the action's timeout, so one hung call fails its target, not the action.
 const azCallTimeout = 240 * time.Second
-
-// heldKey marks a context whose work holds Engine.mu.
-type heldKey struct{}
-
-// hold takes the engine lock for an action unless ctx already holds it, and
-// returns the context that says so and the function that releases it. The
-// lock is released only while az runs a command or a DocumentDB wait sleeps
-// (see unheld), so concurrent target items change and save state one at a
-// time, and each change-record-save sequence, which has no az call inside
-// it, is atomic.
-func (e *Engine) hold(ctx context.Context) (context.Context, func()) {
-	if ctx.Value(heldKey{}) != nil {
-		return ctx, func() {}
-	}
-	e.mu.Lock()
-	return context.WithValue(ctx, heldKey{}, true), e.mu.Unlock
-}
-
-// unheld runs wait without the engine lock when ctx holds it.
-func (e *Engine) unheld(ctx context.Context, wait func()) {
-	if ctx.Value(heldKey{}) != nil {
-		e.mu.Unlock()
-		defer e.mu.Lock()
-	}
-	wait()
-}
 
 // runAz runs the Azure CLI az with args, refusing file references (see az).
 func runAz(ctx context.Context, runner proc.Runner, az string, args []string) ([]byte, error) {
@@ -439,9 +413,12 @@ func (e *Engine) beginTargetWrite(ctx context.Context, name string, a config.Act
 	if err := e.record(rec); err != nil {
 		return rec, fmt.Errorf("cannot append history before write: %w", err)
 	}
+	oldIP, oldChange := s.PendingIP, s.PendingChange
 	s.PendingIP = desired
 	s.PendingChange = &rec
 	if err := e.save(); err != nil {
+		// A later save must not make an unsent IP look like one we placed.
+		s.PendingIP, s.PendingChange = oldIP, oldChange
 		return rec, fmt.Errorf("cannot persist write intent: %w", err)
 	}
 	return rec, nil

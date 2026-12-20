@@ -458,6 +458,11 @@ func TestFailedLocalWriteStopsAdmission(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				for _, slot := range state.Action("allow").SharedHistory {
+					if slot.Pending != nil && slot.Pending.Target == c.failed {
+						t.Fatal("a sibling saved an intent that was never sent")
+					}
+				}
 				restarted := &Engine{Config: e.Config, State: state, StatePath: e.StatePath, Apply: true, Runner: f}
 				if err = restarted.runDevices(context.Background(), "allow", a, e.State.IP, false); err != nil {
 					t.Fatal(err)
@@ -571,4 +576,66 @@ func TestUnsentTagIntentProvesNoOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertDeviceIPs(t, e, f, "9.9.9.9", "8.8.4.4", "1.1.1.1")
+}
+
+func TestNestedPassPreservesOuterPass(t *testing.T) {
+	e := &Engine{Apply: true}
+	err := e.eachTarget(t.Context(), []config.Target{{ID: "outer", Kind: config.KindNSG, NSG: "one"}}, func(ctx context.Context, _ config.Target) error {
+		outer := e.pass
+		if err := e.eachTarget(ctx, nil, nil); err == nil || e.pass != outer {
+			return errors.New("nested pass must fail without replacing the active pass")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A preview must stay serial even while an item releases the pass lock.
+func TestPreviewKeepsProfileOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{}
+		targets := []config.Target{
+			{ID: "first", Kind: config.KindNSG, NSG: "a"},
+			{ID: "second", Kind: config.KindNSG, NSG: "b"},
+			{ID: "third", Kind: config.KindNSG, NSG: "a"},
+		}
+		var events []string
+		err := e.eachTarget(t.Context(), targets, func(_ context.Context, target config.Target) error {
+			events = append(events, target.ID)
+			e.waitForAzure(func() { time.Sleep(time.Second) })
+			events = append(events, "done")
+			return nil
+		})
+		want := []string{"first", "done", "second", "done", "third", "done"}
+		if err != nil || !slices.Equal(events, want) {
+			t.Fatalf("preview events %v, error %v", events, err)
+		}
+	})
+}
+
+// A shorter parent deadline must not be reported as a four-minute CLI timeout.
+func TestActionDeadlineDrainsPass(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{Apply: true, Runner: runnerFunc(func(ctx context.Context, _ string, _, _ []string) ([]byte, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		targets := []config.Target{{ID: "first", Kind: config.KindNSG, NSG: "a"}, {ID: "later", Kind: config.KindNSG, NSG: "A"}}
+		var started []string
+		err := e.eachTarget(ctx, targets, func(ctx context.Context, t config.Target) error {
+			started = append(started, t.ID)
+			_, err := e.az(ctx, config.ActionConfig{}, []string{"version"})
+			return err
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "Azure CLI call exceeded") || !slices.Equal(started, []string{"first"}) {
+			t.Fatalf("started %v, error %v", started, err)
+		}
+		if e.pass != nil {
+			t.Fatal("finished pass still attached to engine")
+		}
+	})
 }

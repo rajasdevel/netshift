@@ -347,6 +347,22 @@ func (e *Engine) sharedState(name, id string) *store.SharedHistoryState {
 	return a.SharedHistory[key]
 }
 
+// saveSharedIntent journals the plan before staging it, so every saved slot
+// has a history record. If the save fails, no write will be sent. Restore
+// the prior slot before a sibling or retry can save the unsent plan.
+func (e *Engine) saveSharedIntent(slot *store.SharedHistoryState, rec store.HistoryRecord) error {
+	if err := e.record(rec); err != nil {
+		return err
+	}
+	old := slot.Pending
+	slot.Pending = &rec
+	if err := e.save(); err != nil {
+		slot.Pending = old
+		return err
+	}
+	return nil
+}
+
 // pendingWrite returns the unresolved intent in a slot without creating the
 // slot, so a read-only check leaves state untouched.
 func (e *Engine) pendingWrite(name, id string) *store.HistoryRecord {
@@ -415,12 +431,8 @@ func (e *Engine) writeSharedHistory(ctx context.Context, name string, a config.A
 		}
 	}
 	rec.At = e.now()
-	state.Pending = &rec
-	if err := e.save(); err != nil {
+	if err := e.saveSharedIntent(state, rec); err != nil {
 		return fmt.Errorf("cannot persist shared-history intent: %w", err)
-	}
-	if err := e.record(rec); err != nil {
-		return err
 	}
 	if err := e.sendSharedHistory(ctx, a, group, nsg, key, after); err != nil {
 		rec.Status, rec.Error = statusMetadataFailed, err.Error()

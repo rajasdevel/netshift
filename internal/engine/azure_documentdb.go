@@ -74,7 +74,7 @@ func (e *Engine) deleteDocumentDBRule(ctx context.Context, a config.ActionConfig
 // omit a new rule or show an earlier version, so neither ends the wait. A
 // read of the rule itself, which Azure answers consistently, confirms an
 // absence or a failure before the wait ends on it. azCallTimeout bounds the
-// wait, and the engine lock is released between reads (see unheld).
+// wait, and the target pass lock is released between reads.
 func (e *Engine) awaitDocumentDB(ctx context.Context, a config.ActionConfig, t config.Target, ip string) error {
 	ctx, cancel := context.WithTimeout(ctx, azCallTimeout)
 	defer cancel()
@@ -89,7 +89,7 @@ func (e *Engine) awaitDocumentDB(ctx context.Context, a config.ActionConfig, t c
 		}
 		state = next
 		timer := time.NewTimer(documentDBPoll)
-		e.unheld(ctx, func() {
+		e.waitForAzure(func() {
 			select {
 			case <-ctx.Done():
 				timer.Stop()

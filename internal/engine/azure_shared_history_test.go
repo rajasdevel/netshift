@@ -276,6 +276,11 @@ func TestSharedHistoryDryRunAndJournalFailureNeverWrite(t *testing.T) {
 			if dry && err != nil {
 				t.Fatal(err)
 			}
+			for _, slot := range e.State.Action("allow").SharedHistory {
+				if slot.Pending != nil {
+					t.Fatal("unjournaled tag survived as pending")
+				}
+			}
 			if r.tagWrites != 0 || updates(base) != 0 {
 				t.Fatal("unsafe write")
 			}

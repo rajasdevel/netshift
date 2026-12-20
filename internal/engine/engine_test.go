@@ -366,3 +366,33 @@ func TestHistoryMissingDoesNotCreateState(t *testing.T) {
 		t.Fatal("initialized baselines reported missing")
 	}
 }
+
+// A save may report an error after replacing the state file. Even if the
+// failed intent is rolled back in memory, the next save must repair the file.
+func TestFailedIntentDoesNotSurviveNextSave(t *testing.T) {
+	target := fixtureTarget("one", "nsg")
+	e, _, _ := fixtureEngine(t, target)
+	state := e.State.Action("allow").Target(target.ID)
+	if err := e.save(); err != nil {
+		t.Fatal(err)
+	}
+	var diskIP string
+	failed := errors.New("sync failed")
+	e.Save = func(s *store.State) error {
+		diskIP = s.Action("allow").Target(target.ID).PendingIP
+		if diskIP != "" {
+			return failed
+		}
+		return nil
+	}
+	_, err := e.beginTargetWrite(t.Context(), "allow", e.Config.Actions["allow"], target, state, "8.8.4.4", targetPlan{before: []string{target.BootstrapIP}})
+	if !errors.Is(err, failed) {
+		t.Fatal(err)
+	}
+	if err := e.save(); err != nil {
+		t.Fatal(err)
+	}
+	if diskIP != "" || state.PendingIP != "" || state.PendingChange != nil {
+		t.Fatal("unsent target intent survived a later save")
+	}
+}
