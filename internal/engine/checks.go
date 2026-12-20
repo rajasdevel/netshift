@@ -78,7 +78,11 @@ func (e *Engine) checkTargets(ctx context.Context, checks []config.CheckConfig) 
 // without repeating an action that already succeeded. force is passed to the
 // Azure action (see runAzure).
 func (e *Engine) executeAction(ctx context.Context, name string, a config.ActionConfig, event store.Event, force bool) error {
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(a.TimeoutSeconds)*time.Second)
+	var cause error
+	if a.Type == config.ActionAzure {
+		cause = errAzureActionTimeout
+	}
+	ctx, cancel := context.WithTimeoutCause(ctx, time.Duration(a.TimeoutSeconds)*time.Second, cause)
 	defer cancel()
 	s := e.State.Action(name)
 	policy := config.Fingerprint(a)

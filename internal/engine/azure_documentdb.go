@@ -31,7 +31,7 @@ func (e *Engine) documentDB(ctx context.Context, a config.ActionConfig, method, 
 // listDocumentDBRules returns the JSON array of every firewall rule on t's
 // cluster. A paged list is refused: only a complete list proves a rule absent.
 func (e *Engine) listDocumentDBRules(ctx context.Context, a config.ActionConfig, t config.Target) ([]byte, error) {
-	cluster := strings.TrimSuffix(expectedResourceID(t), "/"+t.Rule)
+	cluster := resourceID(t) + "/firewallRules"
 	raw, err := e.documentDB(ctx, a, "get", cluster, "")
 	if err != nil {
 		return nil, err
@@ -52,11 +52,20 @@ func (e *Engine) listDocumentDBRules(ctx context.Context, a config.ActionConfig,
 // putDocumentDBRule sets t's rule to allow ip alone, creating it if needed,
 // and waits until Azure has applied it.
 func (e *Engine) putDocumentDBRule(ctx context.Context, a config.ActionConfig, t config.Target, ip string) error {
-	body := `{"properties":{"startIpAddress":"` + ip + `","endIpAddress":"` + ip + `"}}`
-	if _, err := e.documentDB(ctx, a, "put", expectedResourceID(t), body); err != nil {
+	address, err := config.PublicIPv4(ip)
+	if err != nil {
 		return err
 	}
-	return e.awaitDocumentDB(ctx, a, t, ip)
+	body, err := json.Marshal(map[string]map[string]string{
+		"properties": {"startIpAddress": address, "endIpAddress": address},
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := e.documentDB(ctx, a, "put", expectedResourceID(t), string(body)); err != nil {
+		return err
+	}
+	return e.awaitDocumentDB(ctx, a, t, address)
 }
 
 // deleteDocumentDBRule deletes t's rule and waits until a complete list no
@@ -76,7 +85,7 @@ func (e *Engine) deleteDocumentDBRule(ctx context.Context, a config.ActionConfig
 // absence or a failure before the wait ends on it. azCallTimeout bounds the
 // wait, and the target pass lock is released between reads.
 func (e *Engine) awaitDocumentDB(ctx context.Context, a config.ActionConfig, t config.Target, ip string) error {
-	ctx, cancel := context.WithTimeout(ctx, azCallTimeout)
+	ctx, cancel := context.WithTimeoutCause(ctx, azCallTimeout, errDocumentDBTimeout)
 	defer cancel()
 	state := "not listed"
 	for {
@@ -97,7 +106,7 @@ func (e *Engine) awaitDocumentDB(ctx context.Context, a config.ActionConfig, t c
 			}
 		})
 		if ctx.Err() != nil {
-			return fmt.Errorf("DocumentDB rule %s still %s: %w", t.Rule, state, ctx.Err())
+			return fmt.Errorf("DocumentDB rule %s still %s: %w", t.Rule, state, context.Cause(ctx))
 		}
 	}
 }

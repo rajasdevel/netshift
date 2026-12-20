@@ -859,3 +859,49 @@ func TestListRetirementLogsTheRetiredAddresses(t *testing.T) {
 		t.Fatal("list retirements logged:", retired)
 	}
 }
+
+func TestDocumentDBRejectsInvalidAddressBeforeCLI(t *testing.T) {
+	e, f := allowlistFixture(t)
+	f.gate = func(context.Context, []string) error { t.Fatal("unexpected CLI call"); return nil }
+	a := e.Config.Actions["allow"]
+	if err := e.putDocumentDBRule(t.Context(), a, targetByID(a, "cluster"), `8.8.4.4"`); err == nil {
+		t.Fatal("accepted malformed address")
+	}
+}
+
+// A failed intent save cannot reserve an unrelated range that someone else
+// later removes. A restart must plan from the new list without restoring it.
+func TestUnsentListIntentDoesNotBlockRetry(t *testing.T) {
+	e, f := allowlistFixture(t)
+	driveDevice(t, e, "8.8.4.4")
+	a := e.Config.Actions["allow"]
+	key := expectedResourceID(targetByID(a, "files")) + "#"
+	failed := errors.New("disk full")
+	e.Save = func(s *store.State) error {
+		if e.pendingWrite("allow", key) != nil {
+			return failed
+		}
+		return store.Save(e.StatePath, s)
+	}
+	e.State.IP = "208.67.222.222"
+	before := f.writes["storage:add:filesaccount"]
+	if err := e.runDevices(t.Context(), "allow", a, e.State.IP, false); !errors.Is(err, failed) {
+		t.Fatal(err)
+	}
+	if f.writes["storage:add:filesaccount"] != before {
+		t.Fatal("sent an uncommitted write")
+	}
+	e.Save = nil
+	if err := e.save(); err != nil {
+		t.Fatal(err)
+	}
+	l := f.lists["storage:filesaccount"]
+	l.entries = slices.DeleteFunc(l.entries, func(s string) bool { return s == "4.2.2.0/24" })
+	state, err := store.Load(e.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := &Engine{Config: e.Config, State: state, StatePath: e.StatePath, Apply: true, Runner: f}
+	driveDevice(t, restarted, "208.67.222.222")
+	assertList(t, f, "storage:filesaccount", "9.9.9.9", "208.67.222.222")
+}

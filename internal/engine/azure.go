@@ -96,13 +96,10 @@ func singleOrList(single string, list []string) []string {
 // Each call has its own azCallTimeout within ctx, and runs without the
 // target pass lock while waiting for the CLI (see waitForAzure).
 func (e *Engine) az(ctx context.Context, a config.ActionConfig, args []string) (out []byte, err error) {
-	call, cancel := context.WithTimeout(ctx, azCallTimeout)
+	call, cancel := context.WithTimeoutCause(ctx, azCallTimeout, errAzureCallTimeout)
 	defer cancel()
 	e.waitForAzure(func() { out, err = runAz(call, e.Runner, a.AzureCLI, args) })
-	if err != nil && call.Err() != nil && ctx.Err() == nil {
-		err = fmt.Errorf("Azure CLI call exceeded %s: %w", azCallTimeout, err)
-	}
-	return out, err
+	return out, azureCLIError(call, err)
 }
 
 // azCallTimeout bounds one Azure CLI call, and one DocumentDB wait, inside
@@ -131,23 +128,35 @@ func targetArgs(t config.Target, verb string) []string {
 	return append(args, "--subscription", t.Subscription, "--resource-group", t.ResourceGroup, "--name", t.Rule, "--only-show-errors", "--output", "json")
 }
 
-// expectedResourceID is the Azure resource ID of t's rule, or of the
-// storage account or key vault that holds t's list.
-func expectedResourceID(t config.Target) string {
+// resourceID identifies the resource shared by all its rules.
+func resourceID(t config.Target) string {
 	var path string
 	switch t.Kind {
 	case config.KindPostgres:
-		path = "Microsoft.DBforPostgreSQL/flexibleServers/" + t.Server + "/firewallRules/" + t.Rule
+		path = "Microsoft.DBforPostgreSQL/flexibleServers/" + t.Server
 	case config.KindDocumentDB:
-		path = "Microsoft.DocumentDB/mongoClusters/" + t.Server + "/firewallRules/" + t.Rule
+		path = "Microsoft.DocumentDB/mongoClusters/" + t.Server
 	case config.KindStorage:
 		path = "Microsoft.Storage/storageAccounts/" + t.Resource
 	case config.KindKeyVault:
 		path = "Microsoft.KeyVault/vaults/" + t.Resource
 	default:
-		path = "Microsoft.Network/networkSecurityGroups/" + t.NSG + "/securityRules/" + t.Rule
+		return config.NSGResourceID(t)
 	}
 	return "/subscriptions/" + t.Subscription + "/resourceGroups/" + t.ResourceGroup + "/providers/" + path
+}
+
+// expectedResourceID identifies the rule or list that NetShift verifies.
+func expectedResourceID(t config.Target) string {
+	id := resourceID(t)
+	switch {
+	case t.NamedRule():
+		return id + "/firewallRules/" + t.Rule
+	case t.IPList():
+		return id
+	default:
+		return id + "/securityRules/" + t.Rule
+	}
 }
 
 // showRule reads t's rule document.

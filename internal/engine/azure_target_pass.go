@@ -13,6 +13,8 @@ import (
 
 const maxTargetsInFlight = 4
 
+var errAdmissionStopped = errors.New("a local state or history write failed; later targets were not started")
+
 // One caller owns an Engine. Only eachTarget introduces concurrent work.
 // The scheduler and its workers hold mu whenever they touch local state,
 // including the interval from recording an intent through saving it.
@@ -56,7 +58,7 @@ func (e *Engine) eachTarget(ctx context.Context, targets []config.Target, item f
 	// rules, so compute its case-folded key only once per target.
 	pending := make([]string, len(targets))
 	for i, t := range targets {
-		pending[i] = targetResource(t)
+		pending[i] = strings.ToLower(resourceID(t))
 	}
 	busy := make(map[string]bool)
 	errs := make([]error, len(targets))
@@ -90,18 +92,9 @@ func (e *Engine) eachTarget(ctx context.Context, targets []config.Target, item f
 	if remaining > 0 {
 		err := ctx.Err()
 		if err == nil {
-			err = errors.New("a local state or history write failed; later targets were not started")
+			err = errAdmissionStopped
 		}
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
-}
-
-// targetResource is the case-folded Azure resource that t's item changes: an
-// NSG rule's NSG, a database rule's server, or a list's account or vault.
-func targetResource(t config.Target) string {
-	if t.Kind == config.KindNSG {
-		return strings.ToLower(config.NSGResourceID(t))
-	}
-	return strings.ToLower(strings.TrimSuffix(expectedResourceID(t), "/"+t.Rule))
 }

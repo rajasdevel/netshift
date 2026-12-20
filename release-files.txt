@@ -88,6 +88,8 @@ internal/engine/azure_device_lifecycle_test.go
 internal/engine/azure_device_sync.go
 internal/engine/azure_devices.go
 internal/engine/azure_devices_test.go
+internal/engine/azure_diagnostics.go
+internal/engine/azure_diagnostics_test.go
 internal/engine/azure_documentdb.go
 internal/engine/azure_firewall_rules.go
 internal/engine/azure_init.go

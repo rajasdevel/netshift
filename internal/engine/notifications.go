@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
+	"github.com/rajasdevel/netshift/internal/config"
 	"github.com/rajasdevel/netshift/internal/store"
 )
 
@@ -120,6 +122,8 @@ func (e *Engine) notify(ctx context.Context, name, kind string) error {
 	body := fmt.Sprintf("%s: %s failed repeatedly. Inspect this profile with status or doctor for details.", e.Config.Profile, name)
 	if kind == noticeRecovery {
 		body = fmt.Sprintf("%s: %s recovered.", e.Config.Profile, name)
+	} else if e.Config.Actions[name].Type == config.ActionAzure && strings.Contains(e.State.Action(name).LastError, errAzureLogin.Error()) {
+		body = fmt.Sprintf("%s: %s", e.Config.Profile, errAzureLogin)
 	}
 	ctx, cancel := context.WithTimeout(ctx, notifyTimeout)
 	defer cancel()

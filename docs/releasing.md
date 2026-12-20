@@ -43,7 +43,7 @@ requires it, build from source instead.
 
 ## Build release archives
 
-Use the current stable Go toolchain (1.27.4 or later) and Python 3.9 or later:
+Use the current stable Go toolchain (1.27.5 or later) and Python 3.9 or later:
 
 ```sh
 make check
@@ -140,7 +140,8 @@ Repository settings, once:
   its own results, and GitHub rejects those while default setup is on.
 - Protect `main` with a branch ruleset (not classic branch protection, which
   Scorecard cannot read with the default token) that blocks force pushes and
-  deletion and requires pull requests with one approval and the `Check` and
+  deletion, requires branches to be up to date, and requires pull requests
+  with one approval and the `Check` and
   `CodeQL` jobs: `check (ubuntu-24.04)`, `check (macos-15)`,
   `check (windows-2025)`, `analyze (go)`, and `analyze (actions)`. Let the
   repository admin role bypass it for pull requests only, so a sole maintainer

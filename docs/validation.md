@@ -1,6 +1,6 @@
 # Validation record
 
-Results for `0.8.0`, last updated 2026-12-20.
+Results for `0.8.1`, last updated 2026-12-20.
 
 | Evidence | Result | Scope |
 | --- | --- | --- |
@@ -20,7 +20,8 @@ Results for `0.8.0`, last updated 2026-12-20.
 | Idle and restart behavior | PASS | Over 130 state transitions, including errors, retries, local events, and restarts, the quiet-poll shortcut saves exactly when a full comparison would; a failed save blocks actions; `testing/synctest` timer tests cover long work, a late first tick, the full delay after work, and prompt cancellation |
 | Azure reconciliation | PASS | Every pass rereads Azure; simulated peer enrollment, remote retirement, and unfinished writes keep their safety checks |
 | DocumentDB, storage, and key vault | PASS | Fakes of the Azure CLI 2.90 behavior (overlap-skipping add, removal by network, key vault /32 entries, DocumentDB long-running writes, paging, and a rule list that lags behind writes): per-device rules, unrelated entries and settings kept, late and interrupted writes, retirement, and limits |
-| Concurrent device updates | PASS | Tests cover the four-target limit, profile order, serialization on one resource, partial failures, retry, cancellation, and local persistence failures |
+| Concurrent device updates | PASS | Tests cover the four-target limit, profile order, serialization on one resource, partial failures, retry, cancellation, and local persistence failures including an interrupted list update followed by an unrelated edit |
+| Azure diagnostics | PASS | Fake CLI and clock tests cover login failure and recovery, timeout attribution during slow shutdown, and opt-in stage timings on success and failure |
 | Public files and recipes | PASS | Explicit file manifest, a private-profile leak canary, refusal of path traversal and symlinks in archives, fixed archive metadata; recipes tested with a fake provider CLI |
 | Examples | PASS | The command example, the synthetic Azure example, and all three recipe profiles validate without credentials |
 
