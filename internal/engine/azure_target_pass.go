@@ -16,6 +16,9 @@ const maxTargetsInFlight = 4
 // One caller owns an Engine. Only eachTarget introduces concurrent work.
 // The scheduler and its workers hold mu whenever they touch local state,
 // including the interval from recording an intent through saving it.
+// Only workers may call az during a pass. Across an Azure wait, a worker
+// can rely on the read-only registry and its own target and resource slots.
+// Other mutable state may have changed while the lock was released.
 type targetPass struct {
 	mu          sync.Mutex
 	writeFailed bool // sticky after a failed save or history append
@@ -35,6 +38,9 @@ func (e *Engine) waitForAzure(wait func()) {
 // Cancellation or a local write failure stops admission. Workers already
 // admitted finish, and errors are reported in profile order.
 func (e *Engine) eachTarget(ctx context.Context, targets []config.Target, item func(context.Context, config.Target) error) error {
+	if e.pass != nil {
+		return errors.New("nested target pass")
+	}
 	limit := maxTargetsInFlight
 	if !e.Apply {
 		limit = 1 // Keep preview output in profile order.

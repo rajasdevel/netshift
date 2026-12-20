@@ -578,6 +578,20 @@ func TestUnsentTagIntentProvesNoOwnership(t *testing.T) {
 	assertDeviceIPs(t, e, f, "9.9.9.9", "8.8.4.4", "1.1.1.1")
 }
 
+func TestNestedPassPreservesOuterPass(t *testing.T) {
+	e := &Engine{Apply: true}
+	err := e.eachTarget(t.Context(), []config.Target{{ID: "outer", Kind: config.KindNSG, NSG: "one"}}, func(ctx context.Context, _ config.Target) error {
+		outer := e.pass
+		if err := e.eachTarget(ctx, nil, nil); err == nil || e.pass != outer {
+			return errors.New("nested pass must fail without replacing the active pass")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A preview must stay serial even while an item releases the pass lock.
 func TestPreviewKeepsProfileOrder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
