@@ -197,7 +197,7 @@ func prepareAzureProfile(ctx context.Context, runner proc.Runner, az, sub, profi
 		} else {
 			t.Server = parts[1]
 		}
-		expected := strings.TrimSuffix(expectedResourceID(t), "/firewallRules/")
+		expected := resourceID(t)
 		t.ID = t.Kind + "-" + config.Fingerprint(strings.ToLower(expectedResourceID(t)))[:16]
 		args := []string{"rest", "--method", "get", "--url", expected + documentDBAPI}
 		switch t.Kind {

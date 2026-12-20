@@ -32,11 +32,25 @@ CLI reports an expired login, run `az login` as the service user, then run
 retries doubles up to `monitor.max_retry_seconds`. Look for
 `action_completed` for the affected action to confirm recovery.
 
-A message containing `Azure CLI call exceeded 4m0s` identifies a single
-call that hit its limit. A DocumentDB wait has its own four-minute limit
-and reports the last observed rule state. If the action ran for `timeout_seconds`
-before reporting `context deadline exceeded`, check the duration of the
-[entire pass](azure.md#target-order), including setup reads.
+For a slow device action, preview it with timing enabled. Replace
+`azure_allowlist` with the action name in your profile.
+
+```sh
+netshift --config work.local.json --verbose run azure_allowlist --dry-run
+```
+
+Each `azure_stage` event gives a stage name and elapsed milliseconds
+(`elapsed_ms`), including when the stage fails. Look for slow registry reads
+(`registry`, `reload`), list reads (`ip_lists`), checks (`preflight`),
+record updates (`publish`, `republish`), target work (`targets`) or final
+verification (`verify`). A preview runs targets serially and skips read-back
+after writes. Other verbose events can contain resource names and addresses.
+
+`Azure CLI call exceeded` identifies one command. `DocumentDB wait exceeded`
+means the rule did not settle within the wait limit. Both limits are four
+minutes. `Azure action timed out` means the overall action budget expired
+during Azure work. Check the [whole pass](azure.md#target-order) before
+adjusting `timeout_seconds`.
 
 A service installed without `--start` is a warning ("installed, not started").
 An enabled service that is not running fails, as does a service manager that

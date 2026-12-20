@@ -420,7 +420,7 @@ func HandleDevices(ctx context.Context, c config.Config, statePath string, args 
 		return err
 	}
 	e := &Engine{Config: c, State: state, StatePath: statePath, Apply: opts.apply, Runner: proc.Exec{}, Observer: discovery.New(c.Monitor), Log: log}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(a.TimeoutSeconds)*time.Second)
+	ctx, cancel := context.WithTimeoutCause(ctx, time.Duration(a.TimeoutSeconds)*time.Second, errAzureActionTimeout)
 	defer cancel()
 	switch operation {
 	case "list":

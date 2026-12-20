@@ -432,7 +432,7 @@ func TestFailedLocalWriteStopsAdmission(t *testing.T) {
 				before := maps.Clone(f.writes)
 				e.State.IP = "208.67.222.222"
 				err := e.runDevices(context.Background(), "allow", a, e.State.IP, false)
-				if err == nil || !strings.Contains(err.Error(), c.failed+": ") || !strings.Contains(err.Error(), "disk full") || !strings.Contains(err.Error(), "not started") {
+				if err == nil || !strings.Contains(err.Error(), c.failed+": ") || !strings.Contains(err.Error(), "disk full") || !errors.Is(err, errAdmissionStopped) {
 					t.Fatal(err)
 				}
 				changed := func(part string) bool {
@@ -531,7 +531,7 @@ func TestStuckDocumentDBWaitHasItsOwnDeadline(t *testing.T) {
 		e.State.IP = "208.67.222.222"
 		start := time.Now()
 		err := e.runDevices(ctx, "allow", e.Config.Actions["allow"], e.State.IP, false)
-		if err == nil || !strings.Contains(err.Error(), "cluster: ") || !strings.Contains(err.Error(), "still InProgress") {
+		if !errors.Is(err, errDocumentDBTimeout) || !strings.Contains(err.Error(), "cluster: ") || !strings.Contains(err.Error(), "still InProgress") {
 			t.Fatal(err)
 		}
 		if took := time.Since(start); ctx.Err() != nil || took > azCallTimeout+time.Minute {

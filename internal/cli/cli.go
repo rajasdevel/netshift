@@ -61,7 +61,7 @@ Global options (before COMMAND):
                     Required except for init, help, version, and completion.
   --state FILE      State file. Default: the native user state directory.
   --log-file FILE   Write the event log to FILE (1 MiB plus one backup).
-  --verbose         Also log targets that were verified unchanged.
+  --verbose         Also log unchanged targets and Azure device stage timings.
   --version         Print the version.
 
 Environment:
@@ -192,7 +192,7 @@ func globalCommandLine() (*cmdline.Line, *globalOptions) {
 	var o globalOptions
 	f.StringVar(&o.config, "config", "", "profile `FILE` (JSON) to use; defaults to $"+configEnv)
 	f.StringVar(&o.state, "state", "", "state `FILE` (defaults to the native user state directory)")
-	f.BoolVar(&o.verbose, "verbose", false, "also log targets that were verified unchanged")
+	f.BoolVar(&o.verbose, "verbose", false, "also log unchanged targets and Azure device stage timings")
 	f.StringVar(&o.logFile, "log-file", "", "write the event log to this `FILE` (1 MiB plus one backup)")
 	f.BoolVar(&o.version, "version", false, "print the version")
 	return f, &o

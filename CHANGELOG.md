@@ -4,6 +4,26 @@ All notable changes to NetShift are documented here. Versions follow
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may
 change behavior.
 
+## 0.8.1 — 2026-12-20
+
+### Fixes
+
+- DocumentDB firewall writes validate the address and use JSON serialization
+  for the request body.
+- Azure errors distinguish the CLI call limit, the DocumentDB wait limit and
+  the action deadline, even when a process takes time to stop.
+- For recognized Azure sign-in failures, logs and failure notifications
+  explain how to sign in again without copying the CLI's account details.
+
+### Diagnostics
+
+- Use `--verbose` with `run`, `once` or `watch` to see how long each stage
+  of Azure device reconciliation takes. Quiet polls remain silent.
+
+### Build
+
+- Building from source now requires Go 1.27.5 or later.
+
 ## 0.8.0 — 2026-12-20
 
 ### Changes

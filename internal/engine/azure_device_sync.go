@@ -813,6 +813,9 @@ func (e *Engine) runDevices(ctx context.Context, name string, a config.ActionCon
 		mode = modeEnroll
 	}
 	id := e.Config.Identity
+	stage := e.stageTimer()
+	defer stage("")
+	stage("registry")
 	reg, err := e.readRegistry(ctx, a, id)
 	if err != nil {
 		return err
@@ -832,9 +835,11 @@ func (e *Engine) runDevices(ctx context.Context, name string, a config.ActionCon
 	if err != nil {
 		return err
 	}
+	stage("ip_lists")
 	if reg.Lists, err = e.readIPLists(ctx, a); err != nil {
 		return err
 	}
+	stage("preflight")
 	d, err := makeDeviceRecord(reg, a, id, desired, known)
 	if err != nil {
 		return err
@@ -845,6 +850,7 @@ func (e *Engine) runDevices(ctx context.Context, name string, a config.ActionCon
 	if err = e.preflightDeviceRules(ctx, a, id, desired, known); err != nil {
 		return err
 	}
+	stage("publish")
 	if err = e.publishDeviceRecord(ctx, name, a, reg, d); err != nil {
 		return err
 	}
@@ -852,6 +858,7 @@ func (e *Engine) runDevices(ctx context.Context, name string, a config.ActionCon
 		reg.Devices[id] = d
 		reg.Histories[id] = uniqueIPs(slices.Concat(known, d.IPs))
 	}
+	stage("")
 	return e.convergeDevices(ctx, name, a, reg, d, known, mode)
 }
 
@@ -927,10 +934,13 @@ func (e *Engine) convergeDevices(ctx context.Context, name string, a config.Acti
 		return r, nil
 	}
 	// The first pass plans the lists from the read that pinned the record.
+	stage := e.stageTimer()
+	defer stage("")
 	lists := reg.Lists
 	for range 3 {
 		if e.Apply {
 			var err error
+			stage("reload")
 			if reg, err = reload(); err != nil {
 				return err
 			}
@@ -944,11 +954,13 @@ func (e *Engine) convergeDevices(ctx context.Context, name string, a config.Acti
 		}
 		if current := reg.Devices[id]; !sameRecord(current, published) {
 			e.Log.Log("device_record_republished", map[string]any{"identity": id, "found_revision": current.Revision, "revision": published.Revision})
+			stage("republish")
 			if err := e.publishDeviceRecord(ctx, name, a, reg, published); err != nil {
 				return err
 			}
 			continue
 		}
+		stage("targets")
 		err := e.eachTarget(ctx, a.Targets, func(ctx context.Context, t config.Target) error {
 			switch {
 			case t.Kind == config.KindNSG:
@@ -964,6 +976,7 @@ func (e *Engine) convergeDevices(ctx context.Context, name string, a config.Acti
 		if !e.Apply {
 			return nil
 		}
+		stage("verify")
 		after, err := reload()
 		if err == nil {
 			err = after.strict()
