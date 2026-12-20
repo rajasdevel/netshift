@@ -23,9 +23,15 @@ change behavior.
 - List the targets you use most first: a free slot goes to the earliest-listed
   waiting target. The Azure guide now explains the order.
 
+### Fixes
+
+- If saving an Azure write intent fails, a later checkpoint no longer
+  records the unsent target change as pending.
+
 ### Docs
 
-- The README shows NetShift's icon, `docs/netshift.svg`.
+- The diagnostics guide explains how to recover from an expired Azure login
+  and distinguish a single CLI timeout from the overall action deadline.
 
 ### Build
 

@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/rajasdevel/netshift/internal/config"
@@ -22,7 +21,8 @@ import (
 )
 
 // Engine turns observations into events and runs the actions that subscribe
-// to them. One Engine owns one profile's state file.
+// to them. One Engine owns one profile's state file. Callers must serialize
+// operations on it. Only the Azure target pass runs workers internally.
 //
 // Persistence rules: every external write is preceded by a saved intent, and
 // save is the only path to disk. pendingSave marks in-memory changes that a
@@ -53,8 +53,7 @@ type Engine struct {
 	cachedActions    map[string]string // action fingerprints by name, cached by watch
 	savedFingerprint string            // hash of the state last written successfully
 	pendingSave      bool              // in-memory changes a quiet checkpoint must not skip
-	mu               sync.Mutex        // the one local writer while target items run (see hold)
-	writeFailed      bool              // a save or history append failed (see eachTarget)
+	pass             *targetPass       // non-nil only while eachTarget owns the engine
 }
 
 // now returns the engine clock in UTC.
@@ -99,7 +98,12 @@ func (e *Engine) save() error {
 		e.savedFingerprint = hash
 		e.pendingSave = false
 	} else {
-		e.writeFailed = true
+		// A directory sync can fail after replacement. Even if the caller
+		// rolls back its change, the previous fingerprint is no longer safe.
+		e.savedFingerprint = ""
+		if e.pass != nil {
+			e.pass.writeFailed = true
+		}
 	}
 	return err
 }

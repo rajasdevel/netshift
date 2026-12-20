@@ -25,6 +25,8 @@ func (e *Engine) record(r store.HistoryRecord) error {
 	default:
 		err = store.AppendHistory(store.HistoryPath(e.StatePath), r)
 	}
-	e.writeFailed = e.writeFailed || err != nil
+	if err != nil && e.pass != nil {
+		e.pass.writeFailed = true
+	}
 	return err
 }

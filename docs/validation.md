@@ -1,6 +1,6 @@
 # Validation record
 
-Results for the `0.8.0` release candidate, last updated 2026-12-20.
+Results for `0.8.0`, last updated 2026-12-20.
 
 | Evidence | Result | Scope |
 | --- | --- | --- |
@@ -53,7 +53,8 @@ Concurrent-client tests use independent engines, state, and history, and a
 local HTTP API with a barrier that forces overlapping writes. They cover
 keeping both current IPs, reusing PostgreSQL rule names, and retirement racing
 with updates. They do not prove atomic real Azure writes or production
-contention behavior.
+contention behavior. No end-to-end speedup on live Azure has been measured
+under controlled conditions.
 
 ## Release verification
 
