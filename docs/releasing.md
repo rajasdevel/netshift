@@ -155,7 +155,7 @@ Repository settings, once:
 - List a public contact on the maintainer's GitHub profile; the security
   policy points to it.
 
-## Routine maintenance
+## Dependency updates and scheduled checks
 
 Dependabot groups routine updates monthly after a seven-day cooldown.
 Review the `action-patches` group separately. Check that the diff only

@@ -1,9 +1,10 @@
 # Contributing
 
-NetShift is in maintenance mode. The priority is security fixes, confirmed
-bugs, and compatibility with operating systems and the Azure CLI. Focused
-fixes are welcome. Please open an issue before starting feature work.
-Report security issues [privately](SECURITY.md).
+Bug reports, recipes, documentation improvements, and focused pull requests
+are welcome. For small fixes, send a pull request directly. If you have a
+feature in mind, open an issue first so we can discuss the approach.
+
+Please [report security issues privately](SECURITY.md).
 
 ## Set up
 
