@@ -5,6 +5,9 @@ that is verified only on GitHub-hosted Windows runners. Keep the runtime depende
 this binary and commands the user already has, such as the Azure CLI. Also
 follow [CONTRIBUTING.md](CONTRIBUTING.md).
 
+Do all the work that the product, the business and the user need, and add no
+scope, abstraction or process step beyond it.
+
 ## Build and test
 
 - Use current stable Go and the standard library only. Do not add Azure SDKs,
